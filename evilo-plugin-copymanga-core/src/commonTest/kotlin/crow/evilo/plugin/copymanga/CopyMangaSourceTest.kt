@@ -240,7 +240,8 @@ class CopyMangaSourceTest {
         assertEquals(manga.authors, result.authors)
         assertEquals(manga.description, result.description)
         assertEquals(
-            CopyMangaConfig.PRIMARY_CONTENT_URL + "/api/v3/comic2/example?platform=1",
+            // The library reopen reference must stay free of query parameters.
+            CopyMangaConfig.PRIMARY_CONTENT_URL + "/api/v3/comic2/example",
             result.url,
         )
         assertFailsWith<IllegalStateException> {
@@ -437,7 +438,9 @@ class CopyMangaSourceTest {
     }
 
     private fun response(body: String, statusCode: Int = 200): SourceResponse = SourceResponse(
-        url = CopyMangaConfig.PRIMARY_LIST_URL,
+        // Content responses come from the mirror the request was sent to; the parser
+        // takes the item and chapter origins from it.
+        url = CopyMangaConfig.PRIMARY_CONTENT_URL + "/api/v3/comic2/example?platform=1",
         statusCode = statusCode,
         headers = emptyMap(),
         body = body,

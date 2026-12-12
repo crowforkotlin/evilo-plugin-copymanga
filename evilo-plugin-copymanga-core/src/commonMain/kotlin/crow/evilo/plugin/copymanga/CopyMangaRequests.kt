@@ -9,9 +9,9 @@ internal const val COPYMANGA_CHAPTER_LIMIT = 500
 
 /** Reuses immutable headers; only authentication timestamps are per-request. */
 internal class CopyMangaRequests(private val clock: Clock) {
-    fun get(url: String): SourceRequest {
+    /** [mirror] selects the browser identity the `mapi.*` hosts require; list hosts take COPY's. */
+    fun get(url: String, mirror: Boolean): SourceRequest {
         require(url.length <= 4096) { "CopyManga request URL exceeds evilo's 4096-character limit." }
-        val mirror = CopyMangaConfig.CONTENT_BASE_URLS.any { url.startsWith("$it/") }
         return SourceRequest(url, headers = (if (mirror) MIRROR_HEADERS else LIST_HEADERS) +
             CopyMangaSigner.authHeaders(clock.now().epochSeconds))
     }
@@ -65,6 +65,16 @@ internal fun copyMangaPagesPath(mangaId: String, chapterId: String): String =
 
 internal fun copyMangaDetailsUrl(origin: String, mangaId: String): String = origin + copyMangaDetailsPath(mangaId)
 internal fun copyMangaPagesUrl(origin: String, mangaId: String, chapterId: String): String = origin + copyMangaPagesPath(mangaId, chapterId)
+
+/**
+ * Public work reference carried by a [crow.evilo.model.MediaItem]. It must stay free of
+ * query parameters: the host's library snapshot rejects `?` in a reopen reference, and
+ * the plugin requests details by media ID rather than by this URL.
+ */
+internal fun copyMangaPublicUrl(origin: String, mangaId: String): String =
+    "$origin/api/v3/comic2/${encodeCopyMangaPath(mangaId)}"
+
+internal fun copyMangaNetworkUrl(origin: String): String = origin + COPYMANGA_NETWORK_PATH
 
 internal fun copyMangaImageUrl(value: String): String {
     val trimmed = value.trim()

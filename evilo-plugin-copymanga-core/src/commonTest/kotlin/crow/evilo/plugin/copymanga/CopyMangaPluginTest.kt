@@ -189,7 +189,7 @@ class CopyMangaPluginTest {
         assertTrue(assertNotNull(start(PluginOperation(PluginOperationKind.CHAPTERS, MediaKind.MANGA, item = details)).request)
             .url.startsWith(CopyMangaConfig.SECONDARY_CONTENT_URL))
         val third = resume(operation, second, "unavailable", 503)
-        assertTrue(assertNotNull(third.request).url.startsWith("https://mapi.hotmangasf.com/"))
+        assertTrue(assertNotNull(third.request).url.startsWith("https://mapi.fgjfghkk.club/"))
     }
 
     @Test

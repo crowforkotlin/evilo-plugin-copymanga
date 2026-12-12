@@ -59,10 +59,24 @@ runtime-verified incident.
 
 List hosts are `api.copy202601.com` (default), `api.copy202602.com`,
 `api.copy-manga.com`, `api.copy2000.online` and `api.mangacopy.com`.
-Content hosts are `mapi.hotmangasd.com` (default), `mapi.hotmangasg.com`,
-`mapi.hotmangasf.com`, `mapi.elfgjfghkk.club`, `mapi.fgjfghkkcenter.club` and
-`mapi.fgjfghkk.club`. Both configured origins must belong to their respective
-reviewed set; passing a list host for content is rejected.
+Content hosts are `mapi.elfgjfghkk.club` (default),
+`mapi.fgjfghkkcenter.club` and `mapi.fgjfghkk.club`; the former
+`mapi.hotmangasd.com` / `g` / `f` family no longer resolves in public DNS
+(NXDOMAIN, verified 2026-12-12). Both configured origins must belong to their
+respective reviewed set; passing a list host for content is rejected.
+
+The compiled content hosts are seeds, not the whole table. On the first
+operation of a session (entering the plugin page) the plugin asks a content
+mirror for `/api/v3/system/network2`, flattens and validates the host groups in
+`results.api`, and stores them through the host's `storage.kv.v1` store. The
+origin that last answered is preferred; the provider payload can list a retired
+batch before the live one, so its order alone is not trusted. When the plugin
+also declares `http.transport-failure.v1`, an exchange that receives no
+response resumes as `statusCode = 0` and the operation moves to the next
+advertised or compiled mirror instead of failing. Hosts that do not advertise
+those capabilities run with the static table only. Declaring
+`media.library.v1` keeps saved-work reopen references valid; item URLs
+therefore carry no query string.
 
 API requests include `platform: 1`, `version: 3.1.1`, `Accept: */*`,
 `webp: 1` and per-request `X-Auth-Timestamp`, `tapString`, HMAC-SHA256

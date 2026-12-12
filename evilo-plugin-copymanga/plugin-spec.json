@@ -4,7 +4,7 @@
     "name": "CopyManga",
     "version": "1.0.2",
     "versionCode": 3,
-    "protocol": {"optionalCapabilities": ["configuration.filters.v1"]},
+    "protocol": {"optionalCapabilities": ["configuration.filters.v1", "storage.kv.v1", "http.transport-failure.v1", "media.library.v1"]},
     "configuration": {
       "groups": [{"id": "requests", "label": {"fallback": "Provider requests"}, "fields": [
         {"id": "page-size", "label": {"fallback": "Results per request"}, "scope": "PROVIDER", "control": "RANGE",
@@ -25,7 +25,7 @@
     ],
     "overseas": true,
     "nsfw": true,
-    "description": "CopyManga search and catalog with metadata, mirror-served details, chapter groups and ordered image pages. Short pages advance by returned counts; available mirrors are retried for HTTP and empty-payload failures.",
+    "description": "CopyManga search and catalog with metadata, mirror-served details, chapter groups and ordered image pages. Short pages advance by returned counts; the provider's published mirror list is refreshed on page entry and transport, HTTP and empty-payload failures move to the next mirror.",
     "createdAt": "2026-11-09"
   }
 }

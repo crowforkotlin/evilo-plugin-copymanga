@@ -37,7 +37,7 @@ class CopyMangaSource(
     override fun metadata(): SourceMetadata = SourceMetadata(sourceId, "CopyManga", "zh", sourceVersion, SOURCE_API_VERSION)
 
     override fun searchRequest(query: String, page: Int): SourceRequest = requests.get(
-        config.listBaseUrl + copyMangaSearchPath(query, searchOffset(page), LEGACY_SEARCH_PAGE_SIZE),
+        config.listBaseUrl + copyMangaSearchPath(query, searchOffset(page), LEGACY_SEARCH_PAGE_SIZE), mirror = false,
     )
 
     override fun parseSearch(query: String, page: Int, response: SourceResponse): MangaSearchResult {
@@ -50,7 +50,7 @@ class CopyMangaSource(
 
     override fun detailsRequest(manga: Manga): SourceRequest {
         requireSource(manga.id)
-        return requests.get(copyMangaDetailsUrl(config.contentBaseUrl, manga.id.value))
+        return requests.get(copyMangaDetailsUrl(config.contentBaseUrl, manga.id.value), mirror = true)
     }
 
     override fun parseDetails(manga: Manga, response: SourceResponse): Manga {
@@ -84,7 +84,7 @@ class CopyMangaSource(
 
     override fun pagesRequest(chapter: Chapter): SourceRequest {
         requireSource(chapter.mangaId)
-        return requests.get(copyMangaPagesUrl(config.contentBaseUrl, chapter.mangaId.value, chapter.id))
+        return requests.get(copyMangaPagesUrl(config.contentBaseUrl, chapter.mangaId.value, chapter.id), mirror = true)
     }
 
     override fun parsePages(chapter: Chapter, response: SourceResponse): List<Page> {
@@ -94,7 +94,7 @@ class CopyMangaSource(
     }
 
     private fun chapterRequest(context: CopyMangaChapterContext): SourceChapterRequest = SourceChapterRequest(
-        requests.get(config.contentBaseUrl + copyMangaChaptersPath(context)), CopyMangaJson.encodeToString(context),
+        requests.get(config.contentBaseUrl + copyMangaChaptersPath(context), mirror = true), CopyMangaJson.encodeToString(context),
     )
 
     private fun searchOffset(page: Int): Long {

@@ -101,7 +101,7 @@ internal class CopyMangaParser(
             return null
         }
         val now = clock.now().epochSeconds
-        if (snapshot.mangaId != item.id.value || snapshot.origin !in CopyMangaConfig.CONTENT_BASE_URLS ||
+        if (snapshot.mangaId != item.id.value || copyMangaValidOrigin(snapshot.origin) != snapshot.origin ||
             snapshot.fetchedAt < 0 || snapshot.fetchedAt > now || now - snapshot.fetchedAt >= GROUP_CACHE_SECONDS ||
             snapshot.groups.size > MAX_CHAPTER_GROUPS ||
             snapshot.groups.any { !validId(it.pathWord) || it.name.isBlank() || it.name.length > 512 || (it.count ?: 0) < 0 } ||
@@ -264,7 +264,7 @@ internal class CopyMangaParser(
         return MediaItem(
             id = MediaId(sourceId, MediaKind.MANGA, id),
             title = title,
-            url = copyMangaDetailsUrl(origin, id),
+            url = copyMangaPublicUrl(origin, id),
             coverUrl = cover?.takeIf { it.isNotBlank() }?.let(::copyMangaImageUrl) ?: fallback?.coverUrl,
             description = brief ?: fallback?.description,
             authors = authors,
@@ -289,8 +289,11 @@ internal class CopyMangaParser(
 
     private inline fun <reified T> readResults(response: SourceResponse): T {
         if (response.statusCode !in 200..299) {
+            // Status 0 means the host delivered no response at all (DNS, connect, TLS,
+            // timeout), so another mirror may still answer this request.
             throw CopyMangaApiException(response.statusCode, null, "CopyManga HTTP ${response.statusCode}.",
-                retryable = response.statusCode in setOf(403, 404, 408, 421, 425) || response.statusCode in 500..599)
+                retryable = response.statusCode == COPYMANGA_TRANSPORT_FAILURE_STATUS ||
+                    response.statusCode in setOf(403, 404, 408, 421, 425) || response.statusCode in 500..599)
         }
         val envelope = try {
             CopyMangaJson.decodeFromString<CopyMangaEnvelope>(response.body.removePrefix("\uFEFF"))
@@ -314,8 +317,7 @@ internal class CopyMangaParser(
         throw CopyMangaApiException(response.statusCode, "200", message, retryable = true)
 
     private fun contentOrigin(response: SourceResponse): String =
-        CopyMangaConfig.CONTENT_BASE_URLS.firstOrNull { response.url == it || response.url.startsWith("$it/") }
-            ?: config.contentBaseUrl
+        copyMangaValidOrigin(response.url) ?: config.contentBaseUrl
 
     private fun put(values: MutableMap<String, String>, key: String, value: JsonElement?) {
         if (value != null && value !is JsonNull) put(values, key, if (value is JsonPrimitive) value.content else value.toString())

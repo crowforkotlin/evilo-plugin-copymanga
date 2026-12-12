@@ -35,11 +35,16 @@ data class CopyMangaConfig(
         /** First fallback list origin; identical catalog contents. */
         const val SECONDARY_LIST_URL = "https://api.copy202602.com"
 
-        /** Primary mirror; the only host family that serves details, chapters, and images. */
-        const val PRIMARY_CONTENT_URL = "https://mapi.hotmangasd.com"
+        /**
+         * Primary mirror; the only host family that serves details, chapters, and images.
+         * The former `mapi.hotmangas*` trio stopped resolving in public DNS (NXDOMAIN,
+         * verified 2026-12-12), so the Cloudflare family now leads and content requests
+         * start here.
+         */
+        const val PRIMARY_CONTENT_URL = "https://mapi.elfgjfghkk.club"
 
         /** First fallback mirror with identical contents. */
-        const val SECONDARY_CONTENT_URL = "https://mapi.hotmangasg.com"
+        const val SECONDARY_CONTENT_URL = "https://mapi.fgjfghkkcenter.club"
 
         /** Every list origin verified to serve `/api/v3/comics` and `/api/v3/search/comic`. */
         val LIST_BASE_URLS: Set<String> = setOf(
@@ -54,9 +59,6 @@ data class CopyMangaConfig(
         val CONTENT_BASE_URLS: Set<String> = setOf(
             PRIMARY_CONTENT_URL,
             SECONDARY_CONTENT_URL,
-            "https://mapi.hotmangasf.com",
-            "https://mapi.elfgjfghkk.club",
-            "https://mapi.fgjfghkkcenter.club",
             "https://mapi.fgjfghkk.club",
         )
 

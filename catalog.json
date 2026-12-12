@@ -7,7 +7,7 @@
       ],
       "overseas": true,
       "nsfw": true,
-      "description": "CopyManga search and catalog with metadata, mirror-served details, chapter groups and ordered image pages. Short pages advance by returned counts; available mirrors are retried for HTTP and empty-payload failures.",
+      "description": "CopyManga search and catalog with metadata, mirror-served details, chapter groups and ordered image pages. Short pages advance by returned counts; the provider's published mirror list is refreshed on page entry and transport, HTTP and empty-payload failures move to the next mirror.",
       "createdAt": "2026-11-09",
       "id": "crow.evilo.source.copymanga",
       "name": "CopyManga",
@@ -17,9 +17,33 @@
       "languages": [
         "zh"
       ],
+      "protocol": {
+        "optionalCapabilities": [
+          "configuration.filters.v1",
+          "storage.kv.v1",
+          "http.transport-failure.v1",
+          "media.library.v1"
+        ]
+      },
       "sourceUrl": "https://github.com/crowforkotlin/evilo-plugin-copymanga",
-      "iconUrl": "https://raw.githubusercontent.com/crowforkotlin/evilo-plugin-copymanga/package-v1.0.1/releases/1.0.1/icon.png",
+      "iconUrl": "https://raw.githubusercontent.com/crowforkotlin/evilo-plugin-copymanga/package-v1.0.2/releases/1.0.2/icon.png",
       "availableVersions": [
+        {
+          "version": "1.0.2",
+          "versionCode": 3,
+          "manifestUrl": "https://raw.githubusercontent.com/crowforkotlin/evilo-plugin-copymanga/package-v1.0.2/releases/1.0.2/manifest.wlm",
+          "sourceRevision": "86a95ece3afab9b3cce78b57ebfa8231b4c98c38",
+          "sourceArchiveUrl": "https://raw.githubusercontent.com/crowforkotlin/evilo-plugin-copymanga/package-v1.0.2/releases/1.0.2/crow.evilo.source.copymanga-1.0.2-sources.zip",
+          "sourceArchiveSha256": "44752852d3fa467156831ea7433aa06c246a4c88f870beafebcc774bff045f78",
+          "publishedAt": "2026-12-12T00:00:00Z",
+          "sourceUrl": "https://github.com/crowforkotlin/evilo-plugin-copymanga/tree/86a95ece3afab9b3cce78b57ebfa8231b4c98c38",
+          "signing": {
+            "algorithm": "Ed25519",
+            "keyId": "evilo-root-v1",
+            "publicKeyHex": "cc42792de95ab03ba25ca9dda958b1951a976f5cedfd59e4f1d3190a08487bb1"
+          },
+          "manifestSha256": "83bc18d299240b6988004faa48d0392356d30ae9606cc35c7503dbb68923a47d"
+        },
         {
           "version": "1.0.1",
           "versionCode": 2,
@@ -34,7 +58,15 @@
             "keyId": "evilo-root-v1",
             "publicKeyHex": "cc42792de95ab03ba25ca9dda958b1951a976f5cedfd59e4f1d3190a08487bb1"
           },
-          "manifestSha256": "0f3b006e6e5740ea79fc5ff7baac86859f3e10f7998ca1c0e279fffd856036cd"
+          "manifestSha256": "0f3b006e6e5740ea79fc5ff7baac86859f3e10f7998ca1c0e279fffd856036cd",
+          "protocol": {
+            "major": 1,
+            "minimumMinor": 0,
+            "requiredCapabilities": [
+              "media.catalog.v1"
+            ],
+            "optionalCapabilities": []
+          }
         },
         {
           "version": "1.0.0",
@@ -50,7 +82,15 @@
             "keyId": "evilo-root-v1",
             "publicKeyHex": "cc42792de95ab03ba25ca9dda958b1951a976f5cedfd59e4f1d3190a08487bb1"
           },
-          "manifestSha256": "fde0c782bb879adab9301254aefb4e283d5631aec9f1b8e05679c73f4158d7e8"
+          "manifestSha256": "fde0c782bb879adab9301254aefb4e283d5631aec9f1b8e05679c73f4158d7e8",
+          "protocol": {
+            "major": 1,
+            "minimumMinor": 0,
+            "requiredCapabilities": [
+              "media.catalog.v1"
+            ],
+            "optionalCapabilities": []
+          }
         }
       ]
     }

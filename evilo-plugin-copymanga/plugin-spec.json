@@ -2,8 +2,8 @@
   "descriptor": {
     "id": "crow.evilo.source.copymanga",
     "name": "CopyManga",
-    "version": "1.0.2",
-    "versionCode": 3,
+    "version": "1.0.3",
+    "versionCode": 4,
     "protocol": {"optionalCapabilities": ["configuration.filters.v1", "storage.kv.v1", "http.transport-failure.v1", "media.library.v1"]},
     "configuration": {
       "groups": [{"id": "requests", "label": {"fallback": "Provider requests"}, "fields": [
@@ -13,7 +13,9 @@
       ]}]
     },
     "kinds": [
-      "manga"
+      "manga",
+      "novel",
+      "anime"
     ],
     "languages": [
       "zh"
@@ -25,7 +27,7 @@
     ],
     "overseas": true,
     "nsfw": true,
-    "description": "CopyManga search and catalog with metadata, mirror-served details, chapter groups and ordered image pages. Short pages advance by returned counts; the provider's published mirror list is refreshed on page entry and transport, HTTP and empty-payload failures move to the next mirror.",
+    "description": "CopyManga manga, light novel, and anime catalog and search with metadata, mirror-served details, chapter groups, ordered image pages, novel volumes with illustrations, and HLS anime streams.",
     "createdAt": "2026-11-09"
   }
 }

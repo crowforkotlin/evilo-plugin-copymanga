@@ -186,3 +186,124 @@ internal data class CopyMangaChapterContext(
     val offset: Long = 0,
     val previousLastId: String? = null,
 )
+
+// --- Light Novel (轻小说) models ---
+
+@Serializable
+internal data class CopyMangaBook(
+    @SerialName("path_word") val pathWord: String? = null,
+    val name: String? = null,
+    val cover: String? = null,
+    val brief: String? = null,
+    @Serializable(with = LenientList::class) val author: List<CopyMangaAuthor?>? = null,
+    @Serializable(with = LenientList::class) val theme: List<CopyMangaTag?>? = null,
+    @Serializable(with = LenientLong::class) val popular: Long? = null,
+    @SerialName("datetime_updated") val datetimeUpdated: String? = null,
+    val status: JsonElement? = null,
+    val region: JsonElement? = null,
+    @SerialName("last_chapter") val lastChapter: JsonElement? = null,
+)
+
+@Serializable
+internal data class CopyMangaBookDetails(
+    val book: CopyMangaBook? = null,
+    @Serializable(with = LenientLong::class) val popular: Long? = null,
+    @SerialName("is_lock") @Serializable(with = LenientBoolean::class) val isLock: Boolean? = null,
+    @SerialName("is_login") @Serializable(with = LenientBoolean::class) val isLogin: Boolean? = null,
+    @SerialName("is_vip") @Serializable(with = LenientBoolean::class) val isVip: Boolean? = null,
+)
+
+@Serializable
+internal data class CopyMangaBookVolume(
+    val id: String? = null,
+    val name: String? = null,
+    @SerialName("book_path_word") val bookPathWord: String? = null,
+    @Serializable(with = LenientDouble::class) val index: Double? = null,
+    @Serializable(with = LenientDouble::class) val sort: Double? = null,
+    @Serializable(with = LenientInt::class) val count: Int? = null,
+    @SerialName("txt_addr") val txtAddr: String? = null,
+    @SerialName("txt_encoding") val txtEncoding: String? = null,
+    @Serializable(with = LenientList::class) val contents: List<CopyMangaBookContent?>? = null,
+    val prev: JsonElement? = null,
+    val next: JsonElement? = null,
+)
+
+@Serializable
+internal data class CopyMangaBookContent(
+    val name: String? = null,
+    @SerialName("content_type") @Serializable(with = LenientInt::class) val contentType: Int? = null,
+    val content: String? = null,
+    @SerialName("start_lines") @Serializable(with = LenientInt::class) val startLines: Int? = null,
+    @SerialName("end_lines") @Serializable(with = LenientInt::class) val endLines: Int? = null,
+)
+
+@Serializable
+internal data class CopyMangaBookVolumeDetail(
+    val book: CopyMangaBook? = null,
+    val volume: CopyMangaBookVolume? = null,
+    @SerialName("is_lock") @Serializable(with = LenientBoolean::class) val isLock: Boolean? = null,
+)
+
+// --- Anime (番剧) models ---
+
+@Serializable
+internal data class CopyMangaCartoon(
+    @SerialName("path_word") val pathWord: String? = null,
+    val name: String? = null,
+    val cover: String? = null,
+    val brief: String? = null,
+    @Serializable(with = LenientList::class) val theme: List<CopyMangaTag?>? = null,
+    val company: CopyMangaAuthor? = null,
+    val years: String? = null,
+    @Serializable(with = LenientInt::class) val count: Int? = null,
+    @Serializable(with = LenientLong::class) val popular: Long? = null,
+    @SerialName("datetime_updated") val datetimeUpdated: String? = null,
+    @SerialName("last_chapter") val lastChapter: JsonElement? = null,
+    val category: JsonElement? = null,
+    @SerialName("cartoon_type") val cartoonType: JsonElement? = null,
+    val grade: JsonElement? = null,
+    @SerialName("free_type") val freeType: JsonElement? = null,
+)
+
+@Serializable
+internal data class CopyMangaCartoonDetails(
+    val cartoon: CopyMangaCartoon? = null,
+    @Serializable(with = LenientLong::class) val popular: Long? = null,
+    @SerialName("is_lock") @Serializable(with = LenientBoolean::class) val isLock: Boolean? = null,
+    @SerialName("is_login") @Serializable(with = LenientBoolean::class) val isLogin: Boolean? = null,
+    @SerialName("is_vip") @Serializable(with = LenientBoolean::class) val isVip: Boolean? = null,
+)
+
+@Serializable
+internal data class CopyMangaCartoonChapter(
+    val uuid: String? = null,
+    val name: String? = null,
+    @SerialName("v_cover") val vCover: String? = null,
+    @Serializable(with = LenientInt::class) val count: Int? = null,
+    val lines: JsonElement? = null,
+)
+
+@Serializable
+internal data class CopyMangaCartoonVideoResult(
+    val cartoon: CopyMangaCartoon? = null,
+    val chapter: CopyMangaCartoonVideoChapter? = null,
+    @SerialName("is_lock") @Serializable(with = LenientBoolean::class) val isLock: Boolean? = null,
+    @SerialName("is_login") @Serializable(with = LenientBoolean::class) val isLogin: Boolean? = null,
+)
+
+@Serializable
+internal data class CopyMangaCartoonVideoChapter(
+    val uuid: String? = null,
+    val name: String? = null,
+    val video: String? = null,
+    @SerialName("v_cover") val vCover: String? = null,
+    @Serializable(with = LenientInt::class) val count: Int? = null,
+    val lines: JsonElement? = null,
+)
+
+@Serializable
+internal data class CopyMangaAnimeLoginResult(
+    val token: String? = null,
+    @SerialName("user_id") val userId: String? = null,
+    val username: String? = null,
+)

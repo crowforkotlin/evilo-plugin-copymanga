@@ -22,6 +22,7 @@ internal const val COPYMANGA_TRANSPORT_FAILURE_STATUS = 0
 internal const val COPYMANGA_NETWORK_PATH = "/api/v3/system/network2"
 
 private const val SITES_KEY = "copymanga.sites.v1"
+private const val ANIME_TOKEN_KEY = "copymanga.anime.guest_token.v1"
 private const val SITES_VALUE_LIMIT = 16 * 1024
 private const val MAX_SITES = 16
 
@@ -149,6 +150,27 @@ internal class CopyMangaSites(
             good = current.good?.takeIf { it != valid } ?: hosts.firstOrNull())
         cached = next
         write(next)
+    }
+
+    private var cachedAnimeToken: String? = null
+    private var loadedAnimeToken = false
+
+    fun animeToken(): String? {
+        if (!loadedAnimeToken) {
+            loadedAnimeToken = true
+            cachedAnimeToken = if (COPYMANGA_STORAGE_CAPABILITY in capabilities) {
+                runCatching { service()?.readValue(ANIME_TOKEN_KEY) }.getOrNull()?.trim()?.takeIf { it.isNotEmpty() }
+            } else null
+        }
+        return cachedAnimeToken
+    }
+
+    fun saveAnimeToken(token: String?) {
+        val cleaned = token?.trim()?.takeIf { it.isNotEmpty() }
+        cachedAnimeToken = cleaned
+        loadedAnimeToken = true
+        if (COPYMANGA_STORAGE_CAPABILITY !in capabilities) return
+        runCatching { service()?.writeValue(ANIME_TOKEN_KEY, cleaned.orEmpty()) }
     }
 
     private fun snapshot(): Snapshot? {

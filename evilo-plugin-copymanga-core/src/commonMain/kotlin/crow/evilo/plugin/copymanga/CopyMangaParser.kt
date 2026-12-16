@@ -5,6 +5,7 @@ import crow.evilo.model.MediaContent
 import crow.evilo.model.MediaId
 import crow.evilo.model.MediaItem
 import crow.evilo.model.MediaKind
+import crow.evilo.model.MediaStream
 import crow.evilo.model.Page
 import crow.evilo.plugin.api.SourceResponse
 import kotlinx.serialization.Serializable
@@ -206,6 +207,235 @@ internal class CopyMangaParser(
         put(extensions, "next", contents.next)
         return MediaContent(images = pages, extensions = extensions)
     }
+
+    // --- Light Novel (轻小说) parsers ---
+
+    fun novelCatalog(response: SourceResponse, offset: Long, limit: Int): CopyMangaCatalogPage {
+        val results = readResults<CopyMangaList<CopyMangaBook>>(response)
+        val books = checkNotNull(results.list) { "CopyManga novel search results contain no list." }
+        val hasNextPage = hasNextPage(results, offset, books.size, limit)
+        val origin = listOrigin(response)
+        val items = books.map { it.toNovelMedia(origin = origin) }
+        check(items.map { it.id }.toSet().size == items.size) { "CopyManga returned duplicate novel IDs in one page." }
+        return CopyMangaCatalogPage(items, books.size, offset + books.size, hasNextPage, results.total)
+    }
+
+    fun novelDetails(item: MediaItem, response: SourceResponse): MediaItem {
+        val details = readResults<CopyMangaBookDetails>(response)
+        val book = details.book ?: missingPayload(response, "CopyManga novel details contain no book.")
+        val origin = listOrigin(response)
+        val mapped = book.toNovelMedia(item, origin)
+        val extensions = mapped.extensions.toMutableMap()
+        put(extensions, "is_lock", details.isLock?.toString())
+        put(extensions, "is_login", details.isLogin?.toString())
+        put(extensions, "is_vip", details.isVip?.toString())
+        put(extensions, "popular", details.popular?.toString())
+        extensions[COPYMANGA_ORIGIN] = origin
+        return mapped.copy(extensions = extensions)
+    }
+
+    fun novelChapters(bookId: MediaId, response: SourceResponse): List<MediaChapter> {
+        val results = readResults<CopyMangaList<CopyMangaBookVolume>>(response)
+        val volumes = checkNotNull(results.list) { "CopyManga novel volumes contain no list." }
+        val origin = listOrigin(response)
+        val ids = HashSet<String>(volumes.size)
+        return volumes.mapIndexed { idx, volume ->
+            val id = requiredId(volume.id, "volume ID")
+            check(ids.add(id)) { "CopyManga returned duplicate novel volume IDs." }
+            val title = (volume.name?.trim()?.takeIf { it.isNotEmpty() } ?: "Volume ${idx + 1}").take(512)
+            val extensions = mutableMapOf(COPYMANGA_ORIGIN to origin)
+            put(extensions, "index", volume.index?.toString())
+            put(extensions, "sort", volume.sort?.toString())
+            put(extensions, "count", volume.count?.toString())
+            MediaChapter(
+                itemId = bookId,
+                id = id,
+                title = title,
+                url = copyMangaNovelVolumeUrl(origin, bookId.value, id),
+                number = volume.sort?.takeIf { it > 0 } ?: (idx + 1).toDouble(),
+                extensions = extensions,
+            )
+        }
+    }
+
+    data class CopyMangaNovelVolumePayload(
+        val txtUrl: String?,
+        val illustrationUrls: List<String>,
+        val volumeName: String?,
+    )
+
+    fun novelVolumeDetail(chapter: MediaChapter, response: SourceResponse): CopyMangaNovelVolumePayload {
+        val details = readResults<CopyMangaBookVolumeDetail>(response)
+        check(details.isLock != true) {
+            "CopyManga novel volume ${chapter.id} is locked; authentication or access permission is required."
+        }
+        val volume = details.volume ?: missingPayload(response, "CopyManga novel volume response contains no volume.")
+        val txtUrl = volume.txtAddr?.trim()?.takeIf { it.isNotEmpty() }?.let(::copyMangaImageUrl)
+        val illustrations = volume.contents.orEmpty()
+            .filterNotNull()
+            .filter { it.contentType == 2 && !it.content.isNullOrBlank() }
+            .mapNotNull { entry -> runCatching { copyMangaImageUrl(entry.content!!) }.getOrNull() }
+            .distinct()
+            .take(MAX_IMAGE_PAGES)
+        if (txtUrl == null && illustrations.isEmpty()) {
+            missingPayload(response, "CopyManga novel volume ${chapter.id} contains neither text nor illustrations.")
+        }
+        return CopyMangaNovelVolumePayload(txtUrl, illustrations, volume.name?.trim())
+    }
+
+    fun novelContent(rawText: String?, illustrationUrls: List<String>, volumeName: String?): MediaContent {
+        val cleaned = rawText
+            ?.removePrefix("﻿")
+            ?.replace("\r\n", "\n")
+            ?.replace('\r', '\n')
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+        val pages = illustrationUrls.mapIndexed { index, url ->
+            Page(index, url, CopyMangaRequests.IMAGE_HEADERS)
+        }
+        check(cleaned != null || pages.isNotEmpty()) { "CopyManga novel volume returned empty content." }
+        val extensions = mutableMapOf<String, String>()
+        put(extensions, "name", volumeName)
+        return MediaContent(text = cleaned, images = pages, extensions = extensions)
+    }
+
+    // --- Anime (番剧) parsers ---
+
+    fun animeCatalog(response: SourceResponse, offset: Long, limit: Int): CopyMangaCatalogPage {
+        val results = readResults<CopyMangaList<CopyMangaCartoon>>(response)
+        val cartoons = checkNotNull(results.list) { "CopyManga anime search results contain no list." }
+        val hasNextPage = hasNextPage(results, offset, cartoons.size, limit)
+        val origin = contentOrigin(response)
+        val items = cartoons.map { it.toAnimeMedia(origin = origin) }
+        check(items.map { it.id }.toSet().size == items.size) { "CopyManga returned duplicate anime IDs in one page." }
+        return CopyMangaCatalogPage(items, cartoons.size, offset + cartoons.size, hasNextPage, results.total)
+    }
+
+    fun animeDetails(item: MediaItem, response: SourceResponse): MediaItem {
+        val details = readResults<CopyMangaCartoonDetails>(response)
+        val cartoon = details.cartoon ?: missingPayload(response, "CopyManga anime details contain no cartoon.")
+        val origin = contentOrigin(response)
+        val mapped = cartoon.toAnimeMedia(item, origin)
+        val extensions = mapped.extensions.toMutableMap()
+        put(extensions, "is_lock", details.isLock?.toString())
+        put(extensions, "is_login", details.isLogin?.toString())
+        put(extensions, "is_vip", details.isVip?.toString())
+        put(extensions, "popular", details.popular?.toString())
+        extensions[COPYMANGA_ORIGIN] = origin
+        return mapped.copy(extensions = extensions)
+    }
+
+    fun animeChapters(cartoonId: MediaId, response: SourceResponse): List<MediaChapter> {
+        val results = readResults<CopyMangaList<CopyMangaCartoonChapter>>(response)
+        val episodes = checkNotNull(results.list) { "CopyManga anime chapters contain no list." }
+        val origin = contentOrigin(response)
+        val ids = HashSet<String>(episodes.size)
+        return episodes.mapIndexed { idx, ep ->
+            val id = requiredId(ep.uuid, "episode UUID")
+            check(ids.add(id)) { "CopyManga returned duplicate anime episode IDs." }
+            val title = (ep.name?.trim()?.takeIf { it.isNotEmpty() } ?: "Episode ${idx + 1}").take(512)
+            val extensions = mutableMapOf(COPYMANGA_ORIGIN to origin)
+            put(extensions, "count", ep.count?.toString())
+            MediaChapter(
+                itemId = cartoonId,
+                id = id,
+                title = title,
+                url = copyMangaAnimeVideoUrl(origin, cartoonId.value, id),
+                number = (idx + 1).toDouble(),
+                extensions = extensions,
+            )
+        }
+    }
+
+    fun animeContent(chapter: MediaChapter, response: SourceResponse): MediaContent {
+        val results = readResults<CopyMangaCartoonVideoResult>(response)
+        check(results.isLock != true) {
+            "CopyManga anime episode ${chapter.id} is locked."
+        }
+        val ep = results.chapter ?: missingPayload(response, "CopyManga anime video response contains no chapter.")
+        val videoUrl = ep.video?.trim()?.takeIf { it.isNotEmpty() }?.let(::copyMangaVideoStreamUrl)
+            ?: missingPayload(response, "CopyManga anime episode ${chapter.id} contains no video stream URL.")
+        val title = ep.name?.trim()?.takeIf { it.isNotEmpty() } ?: chapter.title
+        val stream = MediaStream(
+            title = "$title (HLS)",
+            url = videoUrl,
+            headers = mapOf("User-Agent" to CopyMangaSigner.MIRROR_USER_AGENT),
+        )
+        val extensions = mutableMapOf<String, String>()
+        put(extensions, "uuid", ep.uuid ?: chapter.id)
+        put(extensions, "name", title)
+        return MediaContent(streams = listOf(stream), extensions = extensions)
+    }
+
+    fun animeLoginToken(response: SourceResponse): String {
+        val result = readResults<CopyMangaAnimeLoginResult>(response)
+        return checkNotNull(result.token?.trim()?.takeIf { it.isNotEmpty() }) {
+            "CopyManga anime login returned no session token."
+        }
+    }
+
+    private fun CopyMangaBook.toNovelMedia(fallback: MediaItem? = null, origin: String = config.listBaseUrl): MediaItem {
+        val id = requiredId(pathWord?.takeIf { it.isNotBlank() } ?: fallback?.id?.value, "book path_word")
+        check(fallback == null || id == fallback.id.value) { "CopyManga novel details must preserve the requested book ID." }
+        val title = checkNotNull(name?.trim()?.takeIf { it.isNotEmpty() } ?: fallback?.title?.takeIf { it.isNotBlank() }) {
+            "CopyManga returned a novel without a name."
+        }
+        check(title.length <= 512) { "CopyManga novel title exceeds evilo's 512-character limit." }
+        val namedAuthors = author?.mapNotNull { it?.name?.trim()?.takeIf { n -> n.isNotEmpty() } }?.distinct().orEmpty()
+        val authors = if (namedAuthors.isNotEmpty() || author != null) namedAuthors else fallback?.authors.orEmpty()
+        val extensions = fallback?.extensions.orEmpty().toMutableMap()
+        put(extensions, "popular", popular?.toString())
+        put(extensions, "datetime_updated", datetimeUpdated)
+        put(extensions, "status", status)
+        put(extensions, "region", region)
+        put(extensions, "last_chapter", lastChapter)
+        extensions[COPYMANGA_ORIGIN] = origin
+        return MediaItem(
+            id = MediaId(sourceId, MediaKind.NOVEL, id),
+            title = title,
+            url = copyMangaNovelPublicUrl(origin, id),
+            coverUrl = cover?.takeIf { it.isNotBlank() }?.let { runCatching { copyMangaImageUrl(it) }.getOrNull() } ?: fallback?.coverUrl,
+            description = brief ?: fallback?.description,
+            authors = authors,
+            tags = theme?.mapNotNull { it?.name?.trim()?.takeIf { n -> n.isNotEmpty() } }?.distinct() ?: fallback?.tags.orEmpty(),
+            extensions = extensions,
+        )
+    }
+
+    private fun CopyMangaCartoon.toAnimeMedia(fallback: MediaItem? = null, origin: String = config.contentBaseUrl): MediaItem {
+        val id = requiredId(pathWord?.takeIf { it.isNotBlank() } ?: fallback?.id?.value, "cartoon path_word")
+        check(fallback == null || id == fallback.id.value) { "CopyManga anime details must preserve the requested cartoon ID." }
+        val title = checkNotNull(name?.trim()?.takeIf { it.isNotEmpty() } ?: fallback?.title?.takeIf { it.isNotBlank() }) {
+            "CopyManga returned an anime without a name."
+        }
+        check(title.length <= 512) { "CopyManga anime title exceeds evilo's 512-character limit." }
+        val studio = company?.name?.trim()?.takeIf { it.isNotEmpty() }
+        val authors = if (studio != null) listOf(studio) else fallback?.authors.orEmpty()
+        val extensions = fallback?.extensions.orEmpty().toMutableMap()
+        put(extensions, "popular", popular?.toString())
+        put(extensions, "datetime_updated", datetimeUpdated)
+        put(extensions, "years", years)
+        put(extensions, "count", count?.toString())
+        put(extensions, "last_chapter", lastChapter)
+        put(extensions, "category", category)
+        put(extensions, "cartoon_type", cartoonType)
+        put(extensions, "grade", grade)
+        put(extensions, "free_type", freeType)
+        extensions[COPYMANGA_ORIGIN] = origin
+        return MediaItem(
+            id = MediaId(sourceId, MediaKind.ANIME, id),
+            title = title,
+            url = copyMangaAnimePublicUrl(origin, id),
+            coverUrl = cover?.takeIf { it.isNotBlank() }?.let { runCatching { copyMangaImageUrl(it) }.getOrNull() } ?: fallback?.coverUrl,
+            description = brief ?: fallback?.description,
+            authors = authors,
+            tags = theme?.mapNotNull { it?.name?.trim()?.takeIf { n -> n.isNotEmpty() } }?.distinct() ?: fallback?.tags.orEmpty(),
+            extensions = extensions,
+        )
+    }
+
+    private fun listOrigin(response: SourceResponse): String =
+        copyMangaValidOrigin(response.url)?.takeIf { it in CopyMangaConfig.LIST_BASE_URLS } ?: config.listBaseUrl
 
     private fun groups(values: Map<String, CopyMangaGroup?>): List<CopyMangaChapterGroup> {
         check(values.size <= MAX_CHAPTER_GROUPS) { "CopyManga returned more than 64 chapter groups." }

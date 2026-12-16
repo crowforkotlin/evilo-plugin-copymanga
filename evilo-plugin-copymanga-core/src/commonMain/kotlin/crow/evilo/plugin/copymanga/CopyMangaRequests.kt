@@ -10,10 +10,39 @@ internal const val COPYMANGA_CHAPTER_LIMIT = 500
 /** Reuses immutable headers; only authentication timestamps are per-request. */
 internal class CopyMangaRequests(private val clock: Clock) {
     /** [mirror] selects the browser identity the `mapi.*` hosts require; list hosts take COPY's. */
-    fun get(url: String, mirror: Boolean): SourceRequest {
+    fun get(url: String, mirror: Boolean, authToken: String? = null): SourceRequest {
         require(url.length <= 4096) { "CopyManga request URL exceeds evilo's 4096-character limit." }
-        return SourceRequest(url, headers = (if (mirror) MIRROR_HEADERS else LIST_HEADERS) +
-            CopyMangaSigner.authHeaders(clock.now().epochSeconds))
+        val base = (if (mirror) MIRROR_HEADERS else LIST_HEADERS) +
+            CopyMangaSigner.authHeaders(clock.now().epochSeconds)
+        val headers = if (!authToken.isNullOrBlank()) base + ("Authorization" to "Token $authToken") else base
+        return SourceRequest(url, headers = headers)
+    }
+
+    fun getMediaText(url: String): SourceRequest {
+        require(url.length <= 4096) { "CopyManga media URL exceeds evilo's 4096-character limit." }
+        return SourceRequest(url, headers = IMAGE_HEADERS)
+    }
+
+    fun postJson(url: String, body: String): SourceRequest {
+        require(url.length <= 4096) { "CopyManga request URL exceeds evilo's 4096-character limit." }
+        return SourceRequest(
+            url = url,
+            method = "POST",
+            headers = MIRROR_HEADERS + ("Content-Type" to "application/json") +
+                CopyMangaSigner.authHeaders(clock.now().epochSeconds),
+            body = body,
+        )
+    }
+
+    fun postForm(url: String, body: String): SourceRequest {
+        require(url.length <= 4096) { "CopyManga request URL exceeds evilo's 4096-character limit." }
+        return SourceRequest(
+            url = url,
+            method = "POST",
+            headers = MIRROR_HEADERS + ("Content-Type" to "application/x-www-form-urlencoded") +
+                CopyMangaSigner.authHeaders(clock.now().epochSeconds),
+            body = body,
+        )
     }
 
     companion object {
@@ -75,6 +104,72 @@ internal fun copyMangaPublicUrl(origin: String, mangaId: String): String =
     "$origin/api/v3/comic2/${encodeCopyMangaPath(mangaId)}"
 
 internal fun copyMangaNetworkUrl(origin: String): String = origin + COPYMANGA_NETWORK_PATH
+
+// --- Light Novel paths (served on LIST_BASE_URLS) ---
+
+internal fun copyMangaNovelSearchPath(query: String, offset: Long, limit: Int): String {
+    require(offset >= 0 && limit > 0) { "Invalid CopyManga novel pagination." }
+    val path = if (query.isBlank()) {
+        "/api/v3/books?free_type=1&ordering=-datetime_updated"
+    } else {
+        "/api/v3/search/books?q=${encodeCopyMangaComponent(query)}"
+    }
+    return "$path&offset=$offset&limit=$limit&platform=${CopyMangaSigner.PLATFORM}"
+}
+
+internal fun copyMangaNovelDetailsPath(bookId: String): String =
+    "/api/v3/book/${encodeCopyMangaPath(bookId)}?platform=${CopyMangaSigner.PLATFORM}"
+
+internal fun copyMangaNovelVolumesPath(bookId: String): String =
+    "/api/v3/book/${encodeCopyMangaPath(bookId)}/volumes?platform=${CopyMangaSigner.PLATFORM}"
+
+internal fun copyMangaNovelVolumeDetailPath(bookId: String, volumeId: String): String =
+    "/api/v3/book/${encodeCopyMangaPath(bookId)}/volume/${encodeCopyMangaPath(volumeId)}?platform=${CopyMangaSigner.PLATFORM}"
+
+internal fun copyMangaNovelPublicUrl(origin: String, bookId: String): String =
+    "$origin/api/v3/book/${encodeCopyMangaPath(bookId)}"
+
+internal fun copyMangaNovelVolumeUrl(origin: String, bookId: String, volumeId: String): String =
+    origin + copyMangaNovelVolumeDetailPath(bookId, volumeId)
+
+// --- Anime paths (served on CONTENT_BASE_URLS / mapi.*) ---
+
+internal fun copyMangaAnimeSearchPath(query: String, offset: Long, limit: Int): String {
+    require(offset >= 0 && limit > 0) { "Invalid CopyManga anime pagination." }
+    val path = if (query.isBlank()) {
+        "/api/v3/cartoons?free_type=1&ordering=-datetime_updated"
+    } else {
+        "/api/v3/search/cartoon?free_type=1&q=${encodeCopyMangaComponent(query)}"
+    }
+    return "$path&offset=$offset&limit=$limit&platform=1"
+}
+
+internal fun copyMangaAnimeDetailsPath(cartoonId: String): String =
+    "/api/v3/cartoon2/${encodeCopyMangaPath(cartoonId)}?platform=1"
+
+internal fun copyMangaAnimeChaptersPath(cartoonId: String): String =
+    "/api/v3/cartoon/${encodeCopyMangaPath(cartoonId)}/chapters2?platform=1"
+
+internal fun copyMangaAnimeVideoPath(cartoonId: String, chapterId: String): String =
+    "/api/v3/cartoon/${encodeCopyMangaPath(cartoonId)}/chapter/${encodeCopyMangaPath(chapterId)}?platform=1"
+
+internal fun copyMangaAnimePublicUrl(origin: String, cartoonId: String): String =
+    "$origin/api/v3/cartoon2/${encodeCopyMangaPath(cartoonId)}"
+
+internal fun copyMangaAnimeVideoUrl(origin: String, cartoonId: String, chapterId: String): String =
+    origin + copyMangaAnimeVideoPath(cartoonId, chapterId)
+
+internal const val COPYMANGA_ANIME_REGISTER_PATH = "/api/v3/register"
+internal const val COPYMANGA_ANIME_LOGIN_PATH = "/api/v3/login"
+
+internal fun copyMangaVideoStreamUrl(value: String): String {
+    val trimmed = value.trim()
+    val url = if (trimmed.startsWith("//")) "https:$trimmed" else trimmed
+    check(url.length <= 4096 && (url.startsWith("https://") || url.startsWith("http://")) &&
+        url.none { it <= ' ' || it == '\u007f' || it == '\\' || it == '#' }
+    ) { "CopyManga returned an invalid anime stream URL." }
+    return url
+}
 
 internal fun copyMangaImageUrl(value: String): String {
     val trimmed = value.trim()

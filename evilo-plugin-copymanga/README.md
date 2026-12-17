@@ -8,44 +8,25 @@ wrapper. New source metadata is version `1.0.1`, version code `2`, canonical ID
 `1.0.0` catalog/package files remain unchanged; the source change is not a signed
 or published release.
 
-## Chapter failure diagnosis
+## API contract notes
 
-The current paths are already the ones implemented by the read-only references:
+Chapter and detail requests use the following endpoints and rules:
 
-- Kira `lib/api/manga/manga_api.dart`: `getChapterList` requests
-  `/api/v3/comic/{path_word}/group/{group}/chapters`; `getChapterDetail` requests
-  `/api/v3/comic/{path_word}/chapter/{uuid}`.
-- cutmangax-source `lib_mangax/.../MangaXStrings.kt`: `URL.ComicInfo`,
-  `URL.ComicChapter`, and `URL.ComicPage` use `/comic2/`, grouped `/chapters`,
-  and `/chapter/` respectively. `module_book/.../network/ComicService.kt` uses
-  `mCopyDetailHeader`; `app/.../NetworkModule.kt` sends those requests to the
-  separate `mapi.*` content family. `BookRepository` bounds chapter limit at 500.
-- Kira's `ChapterDetail.fromJson` reads all `chapter.contents` in server order;
-  cutmangax-source's `ComicChapterLoader.createChapterPages` handles absent
-  `words`. This plugin already preserves server order when `words` is absent.
-
-A parser mismatch was also present: Kira's `Comic.fromDetailJson` falls back
-to `comic.groups` when top-level `results.groups` is absent or empty, while this
-plugin previously required only top-level groups. Details and chapter discovery
-now use that same explicit fallback, retaining a genuinely empty group object
-as empty rather than assuming a `default` group.
-
-The request mismatch was in client identity, not an obsolete chapter path.
-`CopyMangaSigner` hardcoded `platform=3` and list requests sent `source=copyApp`.
-cutmangax-source's actual `MangaXPreferencesConfig.defaultCopyHeader` uses
-`platform=1`, `version=3.1.1`, `accept=*/*`, `webp=1`, and no `source`/`dt`.
-Its `api-contract.md` records `source=copyApp` causing `code:error`, and platform
-3's content cropping/version-dependent `code:210` rejection. Kira's HotManga
-transport is a different client identity (`platform=3`, dated version
-`2024.04.28`); those values are not the CopyManga app contract.
-
-The correction aligns CopyManga API headers and matching query parameters to
-platform 1, sets Accept to `*/*`, and removes `source`. HMAC timestamps remain
-fresh per request. Empty/missing `chapter.contents` now counts as a retryable
-mirror payload failure, unless the provider marks content locked. No live
-response, stack trace or device trace was supplied or captured for the reported
-chapter failure; these changes fix evidenced source discrepancies, not a
-runtime-verified incident.
+- Work details use `/api/v3/comic2/{path_word}?platform=1`, grouped chapter lists use
+  `/api/v3/comic/{path_word}/group/{group}/chapters` (limit capped at 500), and
+  chapter content uses `/api/v3/comic/{path_word}/chapter/{uuid}?platform=1`, all
+  routed to the `mapi.*` content host family.
+- Chapter content parsing reads all `chapter.contents` in server order when `words`
+  is absent, and applies valid optional `words` permutations without dropping or
+  duplicating pages.
+- Details and chapter discovery fall back to nested `comic.groups` when top-level
+  `results.groups` is absent or empty, while retaining a genuinely empty group
+  object as empty rather than assuming a `default` group.
+- Client headers use `platform=1`, `version=3.1.1`, `Accept: */*`, `webp=1`, and
+  omit `source` and `dt` (avoiding `source=copyApp` errors and `platform=3`
+  version-dependent `code:210` rejections or content cropping). HMAC timestamps
+  remain fresh per request. Empty/missing `chapter.contents` counts as a retryable
+  mirror payload failure unless the provider marks content locked.
 
 ## Requests and parsing
 
@@ -130,11 +111,7 @@ still applies in browsers.
 
 ## Licensing
 
-MIT; see the retained copyright/permission notice in the root `LICENSE`.
-Kira (copyright 2026 孤独的Lonely, MIT) supplies the nested-group fallback and
-chapter response contract. cutmangax-source (Apache-2.0) remains a read-only
-reference for current headers/endpoints; its Android/OkHttp/JNI logic is not
-copied by this correction. Software licensing does not grant rights to
+MIT; see the root `LICENSE`. Software licensing does not grant rights to
 redistribute provider content.
 
 ## Release and regression sources

@@ -5,22 +5,21 @@ import org.kotlincrypto.macs.hmac.sha2.HmacSHA256
 /**
  * Produces the CopyManga client identity and the per-request authentication headers.
  *
- * Uses the platform/version pair in cutmangax-source's defaultCopyHeader. Its
- * interface observations document platform 3's version-dependent rejection and
- * content cropping; platform 1 is supported on both reviewed host families.
+ * Uses platform 1 and version 3.1.1 across both reviewed host families to avoid
+ * platform 3's version-dependent rejection and content cropping.
  * Authentication timestamps remain fresh per request, independently of package signing.
  */
 internal object CopyMangaSigner {
     /** Client version sent as the `version` header and inside the user agent. */
     const val CLIENT_VERSION = "3.1.1"
 
-    /** Shared list/content platform used by the reference's current CopyManga calls. */
+    /** Shared list/content platform identifier for CopyManga API calls. */
     const val PLATFORM = "1"
 
     /** Catalog client identity; page images use the same non-empty UA required by the CDN. */
     const val USER_AGENT = "COPY/$CLIENT_VERSION"
 
-    /** The content mirrors use the browser identity used by kira's ApiTransport. */
+    /** Mobile browser user agent sent to the content mirrors. */
     const val MIRROR_USER_AGENT = "Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 " +
         "(KHTML, like Gecko) Version/4.0 Chrome/131.0.6778.200 Mobile Safari/537.36"
 

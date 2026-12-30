@@ -283,7 +283,7 @@ class CopyMangaPluginTest {
                 "uuid":"chapter-1","size":"3","words":$words,"contents":$contents}}}""").result?.content).images
             assertEquals(listOf("first.webp", "second.webp", "third.webp"), pages.map { it.imageUrl.substringAfterLast('/') })
             assertEquals(listOf(0, 1, 2), pages.map { it.index })
-            assertTrue(pages.all { it.headers == mapOf("User-Agent" to "COPY/3.1.1") })
+            assertTrue(pages.all { it.headers.isEmpty() })
         }
         val unchanged = assertNotNull(resume(operation, start(operation), """{"code":200,"results":{
             "chapter":{"words":[],"contents":$contents}}}""").result?.content).images

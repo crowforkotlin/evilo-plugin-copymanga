@@ -119,6 +119,10 @@ class CopyMangaSource(
     private fun MediaChapter.toChapter() = Chapter(MangaId(itemId.pluginId, itemId.value), id, title, url, number)
 }
 
+internal fun copyMangaHttpFailure(status: Int, operation: String = "CopyManga"): String =
+    if (status == COPYMANGA_TRANSPORT_FAILURE_STATUS) "$operation 未收到服务器响应，请检查网络连接后重试。"
+    else "$operation HTTP $status."
+
 /** Keeps the HTTP status, provider code, and retry decision separate. */
 class CopyMangaApiException(
     val httpStatusCode: Int,

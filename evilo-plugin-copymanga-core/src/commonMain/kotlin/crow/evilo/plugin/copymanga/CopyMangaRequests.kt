@@ -18,9 +18,23 @@ internal class CopyMangaRequests(private val clock: Clock) {
         return SourceRequest(url, headers = headers)
     }
 
+    /** Discovery carries no operation-specific headers or account state. */
+    fun discovery(origin: String, mirror: Boolean): SourceRequest {
+        val url = copyMangaNetworkUrl(origin, mirror)
+        return if (mirror) get(url, mirror = true) else SourceRequest(
+            url, headers = mapOf(
+                "Accept" to "application/json",
+                "source" to "copyApp",
+                "platform" to "3",
+                "version" to CopyMangaSigner.CLIENT_VERSION,
+                "User-Agent" to CopyMangaSigner.USER_AGENT,
+            ),
+        )
+    }
+
     fun getMediaText(url: String): SourceRequest {
         require(url.length <= 4096) { "CopyManga media URL exceeds evilo's 4096-character limit." }
-        return SourceRequest(url, headers = IMAGE_HEADERS)
+        return SourceRequest(url, headers = TEXT_HEADERS)
     }
 
     fun postJson(url: String, body: String): SourceRequest {
@@ -46,7 +60,7 @@ internal class CopyMangaRequests(private val clock: Clock) {
     }
 
     companion object {
-        val IMAGE_HEADERS: Map<String, String> = mapOf("User-Agent" to CopyMangaSigner.USER_AGENT)
+        private val TEXT_HEADERS: Map<String, String> = mapOf("User-Agent" to CopyMangaSigner.USER_AGENT)
         val API_HEADER_NAMES: Set<String> = setOf(
             "user-agent", "accept", "platform", "version", "webp", "referer", "umstring",
             "x-requested-with", "x-auth-timestamp", "tapstring", "x-auth-signature",
@@ -103,7 +117,8 @@ internal fun copyMangaPagesUrl(origin: String, mangaId: String, chapterId: Strin
 internal fun copyMangaPublicUrl(origin: String, mangaId: String): String =
     "$origin/api/v3/comic2/${encodeCopyMangaPath(mangaId)}"
 
-internal fun copyMangaNetworkUrl(origin: String): String = origin + COPYMANGA_NETWORK_PATH
+internal fun copyMangaNetworkUrl(origin: String, mirror: Boolean): String =
+    origin + COPYMANGA_NETWORK_PATH + if (mirror) "" else "?platform=3"
 
 // --- Light Novel paths (served on LIST_BASE_URLS) ---
 

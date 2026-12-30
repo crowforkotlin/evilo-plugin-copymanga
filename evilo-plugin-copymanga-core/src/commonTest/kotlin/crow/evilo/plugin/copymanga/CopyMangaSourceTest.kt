@@ -252,11 +252,18 @@ class CopyMangaSourceTest {
     }
 
     @Test
-    fun emptyDetailsPayloadNamesTheHostSplit() {
-        val failure = assertFailsWith<IllegalStateException> {
-            source.parseDetails(manga, response("""{"code":200,"results":null}"""))
+    fun emptyPayloadIsRetryableWithoutMisdiagnosingTheRoute() {
+        val empty = response("""{"code":200,"results":null}""")
+        val details = assertFailsWith<CopyMangaApiException> { source.parseDetails(manga, empty) }
+        val catalog = assertFailsWith<CopyMangaApiException> {
+            source.parseSearch("", 1, empty.copy(url = source.searchRequest("", 1).url))
         }
-        assertTrue(assertNotNull(failure.message).contains("mapi.*"))
+        for (failure in listOf(details, catalog)) {
+            assertEquals(200, failure.httpStatusCode)
+            assertEquals("200", failure.apiCode)
+            assertTrue(failure.retryable)
+            assertEquals("CopyManga returned an empty payload.", failure.message)
+        }
     }
 
     @Test
@@ -365,7 +372,16 @@ class CopyMangaSourceTest {
         ))
         assertEquals(listOf(0, 1, 2), pages.map { it.index })
         assertEquals(listOf("first.jpg", "second.jpg", "third.jpg"), pages.map { it.imageUrl.substringAfterLast('/') })
-        assertTrue(pages.all { it.headers == mapOf("User-Agent" to CopyMangaSigner.USER_AGENT) })
+        assertTrue(pages.all { it.headers.isEmpty() })
+    }
+
+    @Test
+    fun imageUrlsRetainTheExactCdnAndEncodedQuery() {
+        val relative = "//sf.mangafunb.fun/c/cover%20small.jpg?size=small&crop=1%2B2"
+        assertEquals("https:$relative", copyMangaImageUrl(relative))
+        for (host in listOf("api.copy202602.com", "sf.mangafunb.fun.invalid", "sf.mangafunb.fun@untrusted.invalid")) {
+            assertFailsWith<IllegalStateException> { copyMangaImageUrl("https://$host/cover.jpg") }
+        }
     }
 
     @Test

@@ -1,6 +1,5 @@
 package crow.evilo.plugin.copymanga
 
-import crow.evilo.model.MediaChapter
 import crow.evilo.model.MediaId
 import crow.evilo.model.MediaItem
 import crow.evilo.model.MediaKind
@@ -14,148 +13,174 @@ import crow.evilo.plugin.api.PluginStep
 import crow.evilo.plugin.api.SourceResponse
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlin.time.Instant
 
-/** Page-entry mirror discovery: the provider's own API is the authority, rotation is lazy. */
 class CopyMangaDiscoveryTest {
     private val descriptor = PluginDescriptor(
         id = "crow.evilo.source.copymanga",
         name = "CopyManga",
-        version = "1.0.2",
-        versionCode = 3,
-        kinds = setOf(MediaKind.MANGA),
+        version = "1.0.4",
+        versionCode = 5,
+        kinds = setOf(MediaKind.MANGA, MediaKind.NOVEL, MediaKind.ANIME),
         languages = listOf("zh"),
     )
     private val clock = MutableClock(1_800_000_000L)
     private val host = FakeHost()
     private val plugin = CopyMangaPlugin(descriptor, clock = clock) { host }
     private val item = MediaItem(MediaId(descriptor.id, MediaKind.MANGA, "example"), "Example", "https://untrusted.invalid/ignored")
-    private val chapter = MediaChapter(item.id, "chapter-1", "First", "https://untrusted.invalid/ignored")
-
-    /** The provider advertises a retired batch before the live one, exactly as it does today. */
-    private val network2 = """{"code":200,"results":{"static":"s3.mangafunb.fun","api":[
-        ["mapi.hotmangasg.com","mapi.hotmangasd.com","mapi.hotmangasf.com"],
-        ["mapi.elfgjfghkk.club","mapi.fgjfghkkcenter.club","mapi.fgjfghkk.club"]]}}"""
+    private val search = PluginOperation(PluginOperationKind.SEARCH, MediaKind.MANGA)
+    private val details = PluginOperation(PluginOperationKind.DETAILS, MediaKind.MANGA, item = item)
+    private val emptyCatalog = """{"code":200,"results":{"offset":0,"total":0,"list":[]}}"""
+    private val missing = """{"code":200,"results":null}"""
+    private val routes = """{"code":200,"results":{"api":["unreviewed.invalid","api.copy202601.com",
+        ["mapi.fgjfghkk.club","api.copy202601.com","api.copy202602.com"],"127.0.0.1"]}}"""
 
     @Test
-    fun pageEntryAsksTheProviderForItsCurrentMirrorsBeforeTheFirstRequest() {
-        val search = PluginOperation(PluginOperationKind.SEARCH, MediaKind.MANGA)
-        val discovery = start(search, plugin)
-        assertEquals("https://mapi.elfgjfghkk.club/api/v3/system/network2", discovery.request?.url)
-        assertTrue(discovery.request?.headers?.get("User-Agent").orEmpty().contains("Mozilla"))
-        assertEquals("com.manga2020.app", discovery.request?.headers?.get("X-Requested-With"))
-
-        val resumed = resume(search, discovery, network2, plugin = plugin)
-        // The page keeps loading normally; discovery only refreshed the mirror table.
-        assertTrue(assertNotNull(resumed.request).url.startsWith(CopyMangaConfig.PRIMARY_LIST_URL))
+    fun healthyEntryNeverWaitsForAnUnrelatedMirrorOrDiscoveryRequest() {
+        val first = start(search)
+        assertEquals(CopyMangaConfig.PRIMARY_LIST_URL + "/api/v3/comics?free_type=1&ordering=-datetime_updated&offset=0&limit=50&platform=1",
+            first.request?.url)
+        assertNotNull(resume(search, first, emptyCatalog).result)
+        assertEquals(CopyMangaConfig.PRIMARY_CONTENT_URL + "/api/v3/comic2/example?platform=1", start(details).request?.url)
+        assertTrue(start(search.copy(kind = MediaKind.NOVEL)).url.startsWith(CopyMangaConfig.PRIMARY_LIST_URL + "/api/v3/books"))
+        assertTrue(start(search.copy(kind = MediaKind.ANIME)).url.startsWith(CopyMangaConfig.PRIMARY_CONTENT_URL + "/api/v3/"))
     }
 
     @Test
-    fun discoveredMirrorsSurviveTheSessionAndPreferTheCompiledSeed() {
-        val search = PluginOperation(PluginOperationKind.SEARCH, MediaKind.MANGA)
-        resume(search, start(search, plugin), network2, plugin = plugin)
-        // A content operation now starts on the seed that the provider still advertises.
-        val details = start(PluginOperation(PluginOperationKind.DETAILS, MediaKind.MANGA, item = item), plugin)
-        assertEquals("https://mapi.elfgjfghkk.club/api/v3/comic2/example?platform=1", details.request?.url)
-
-        // A new plugin session reads the same stored list back from the host.
-        val restarted = CopyMangaPlugin(descriptor, clock = clock) { host }
-        val again = start(PluginOperation(PluginOperationKind.SEARCH, MediaKind.MANGA), restarted)
-        assertEquals("https://mapi.elfgjfghkk.club/api/v3/system/network2", again.request?.url)
-        assertTrue(host.values.isNotEmpty())
-    }
-
-    @Test
-    fun aTransportFailureRotatesToTheNextAdvertisedMirrorAndRemembersTheOneThatWorked() {
-        val search = PluginOperation(PluginOperationKind.SEARCH, MediaKind.MANGA)
-        resume(search, start(search, plugin), network2, plugin = plugin)
-        val details = PluginOperation(PluginOperationKind.DETAILS, MediaKind.MANGA, item = item)
-        val first = start(details, plugin)
-        assertEquals("https://mapi.elfgjfghkk.club/api/v3/comic2/example?platform=1", first.request?.url)
-
-        // No response at all: the host resumed with status 0 instead of aborting.
-        val retried = resume(details, first, "", plugin, status = COPYMANGA_TRANSPORT_FAILURE_STATUS)
-        assertEquals("https://mapi.hotmangasg.com/api/v3/comic2/example?platform=1", retried.request?.url)
-
-        val done = resume(details, retried, """{"code":200,"results":{"comic":{"path_word":"example","name":"Updated"}}}""",
-            plugin = plugin)
+    fun aTransportFailureImmediatelyRotatesAndRemembersSuccessfulOriginsIndependently() {
+        val catalog = resume(search, start(search), "", status = 0)
+        assertTrue(catalog.url.startsWith(CopyMangaConfig.SECONDARY_LIST_URL + "/api/v3/comics?"))
+        resume(search, catalog, emptyCatalog)
+        val second = resume(details, start(details), "", status = 0)
+        assertEquals(CopyMangaConfig.SECONDARY_CONTENT_URL + "/api/v3/comic2/example?platform=1", second.url)
+        val done = resume(details, second, """{"code":200,"results":{"comic":{"path_word":"example","name":"Updated"}}}""")
         assertEquals("Updated", done.result?.details?.title)
-
-        // The origin that answered becomes the starting point for later operations.
-        val next = start(PluginOperation(PluginOperationKind.DETAILS, MediaKind.MANGA, item = item), plugin)
-        assertEquals("https://mapi.hotmangasg.com/api/v3/comic2/example?platform=1", next.request?.url)
+        assertEquals(2, host.values.size)
+        val restarted = CopyMangaPlugin(descriptor, clock = clock) { host }
+        assertEquals(catalog.url, start(search, restarted).url)
+        assertTrue(start(search.copy(kind = MediaKind.NOVEL), restarted).url.startsWith(CopyMangaConfig.SECONDARY_LIST_URL))
+        assertEquals(second.url, start(details, restarted).url)
     }
 
     @Test
-    fun aFailedBootstrapTriesTheOtherCompiledMirrorsThenKeepstheOperationAlive() {
-        val details = PluginOperation(PluginOperationKind.DETAILS, MediaKind.MANGA, item = item)
-        val discovery = start(details, plugin)
-        assertEquals("https://mapi.elfgjfghkk.club/api/v3/system/network2", discovery.request?.url)
-        val second = resume(details, discovery, "", plugin, status = COPYMANGA_TRANSPORT_FAILURE_STATUS)
-        assertEquals("https://mapi.fgjfghkkcenter.club/api/v3/system/network2", second.request?.url)
-        val third = resume(details, second, "unavailable", plugin, status = COPYMANGA_TRANSPORT_FAILURE_STATUS)
-        assertEquals("https://mapi.fgjfghkk.club/api/v3/system/network2", third.request?.url)
-        // Out of bootstraps: the operation still runs from the compiled mirror table.
-        val operation = resume(details, third, "", plugin, status = COPYMANGA_TRANSPORT_FAILURE_STATUS)
-        assertEquals("https://mapi.elfgjfghkk.club/api/v3/comic2/example?platform=1", operation.request?.url)
+    fun aListRefreshReordersOnlyReviewedListHostsAndPreservesShortPageProgress() {
+        val partial = resume(search, start(search), """{"code":200,"results":{"offset":0,"limit":1,"total":2,
+            "list":[{"path_word":"one","name":"One"}]}}""")
+        val discovery = resume(search, partial, missing)
+        assertEquals(CopyMangaConfig.PRIMARY_LIST_URL + "/api/v3/system/network2?platform=3", discovery.url)
+        assertEquals("3", discovery.request?.headers?.get("platform"))
+        val retry = resume(search, discovery, routes)
+        assertTrue(retry.url.startsWith("https://api.copy202601.com/api/v3/comics?"))
+        assertTrue(retry.url.contains("offset=1&limit=49"))
+        assertEquals("1", retry.request?.headers?.get("platform"))
+        val result = resume(search, retry, """{"code":200,"results":{"offset":1,"limit":1,"total":2,
+            "list":[{"path_word":"two","name":"Two"}]}}""")
+        assertEquals(listOf("one", "two"), result.result?.items?.map { it.id.value })
+        assertFalse(host.values.values.any { "unreviewed" in it || "mapi." in it || "127.0.0.1" in it })
     }
 
     @Test
-    fun unusableDiscoveryPayloadKeepsTheCompiledMirrors() {
-        val details = PluginOperation(PluginOperationKind.DETAILS, MediaKind.MANGA, item = item)
-        val discovery = start(details, plugin)
-        // A live host with an unusable payload costs the remaining bootstraps, then stops.
-        var step = resume(details, discovery, "not json", plugin = plugin)
-        step = resume(details, step, """{"code":200,"results":{}}""", plugin = plugin)
-        step = resume(details, step, """{"code":500,"results":null}""", plugin = plugin)
-        assertEquals("https://mapi.elfgjfghkk.club/api/v3/comic2/example?platform=1", step.request?.url)
+    fun discoveredContentRoutesAreCachedForADayAndBoundToTheExactRequest() {
+        val discovery = resume(details, start(details), missing)
+        assertEquals(CopyMangaConfig.PRIMARY_CONTENT_URL + "/api/v3/system/network2", discovery.url)
+        assertTrue(discovery.request?.headers?.get("User-Agent").orEmpty().contains("Mozilla"))
+        assertFailsWith<IllegalArgumentException> {
+            plugin.resume(PluginJson.encodeToString(details), discovery.context,
+                PluginJson.encodeToString(SourceResponse(discovery.url + "?other", 200, emptyMap(), routes)))
+        }
+        assertTrue(host.values.isEmpty())
+        val retry = resume(details, discovery, routes)
+        assertTrue(retry.url.startsWith("https://mapi.fgjfghkk.club/api/v3/comic2/"))
+        assertFalse(host.values.values.any { "api.copy" in it || "unreviewed" in it })
+        val restarted = CopyMangaPlugin(descriptor, clock = clock) { host }
+        assertEquals(retry.url, start(details, restarted).url)
+        val next = resume(details, start(details, restarted), missing, restarted)
+        assertTrue(next.url.contains("/comic2/"))
+        clock.seconds += 86_400L
+        assertTrue(resume(details, start(details, restarted), missing, restarted).url.endsWith(COPYMANGA_NETWORK_PATH))
+    }
+
+    @Test
+    fun badDiscoveryNeverRestartsTheRequestOrAdmitsAnUnknownHost() {
+        for ((status, body) in listOf(0 to "", 503 to routes, 200 to "not json", 200 to """{"code":200,"results":"invalid"}""",
+            200 to """{"code":200,"results":{"api":["unreviewed.invalid","api.copy202601.com"]}}""")) {
+            val isolatedHost = FakeHost()
+            val isolated = CopyMangaPlugin(descriptor, clock = clock) { isolatedHost }
+            val discovery = resume(details, start(details, isolated), missing, isolated)
+            val retry = resume(details, discovery, body, isolated, status)
+            assertEquals(CopyMangaConfig.SECONDARY_CONTENT_URL + "/api/v3/comic2/example?platform=1", retry.url)
+            assertTrue(isolatedHost.values.isEmpty(), "Unusable discovery must not replace cached routes.")
+        }
+    }
+
+    @Test
+    fun exhaustedTransportsReportNoResponseOrAnEarlierRealHttpFailureWithoutRepeatingHosts() {
+        for (initial in listOf(0, 503)) {
+            var step = start(search)
+            val attempted = mutableSetOf<String>()
+            val failure = assertFailsWith<CopyMangaApiException> {
+                repeat(CopyMangaConfig.LIST_BASE_URLS.size) { index ->
+                    assertTrue(attempted.add(step.url.substringBefore("/api/v3/")))
+                    step = resume(search, step, "", status = if (index == 0) initial else 0)
+                }
+            }
+            assertEquals(CopyMangaConfig.LIST_BASE_URLS, attempted)
+            assertEquals(initial, failure.httpStatusCode)
+            assertFalse("HTTP 0" in failure.message.orEmpty())
+            assertTrue((if (initial == 0) "未收到服务器响应" else "HTTP 503") in failure.message.orEmpty())
+        }
     }
 
     @Test
     fun hostsWithoutTheTransportCapabilityKeepTheStaticMirrorBehaviour() {
         val staticHost = FakeHost(capabilities = setOf(COPYMANGA_STORAGE_CAPABILITY))
         val legacy = CopyMangaPlugin(descriptor, clock = clock) { staticHost }
-        val search = PluginOperation(PluginOperationKind.SEARCH, MediaKind.MANGA)
-        val step = start(search, legacy)
-        assertEquals(CopyMangaConfig.PRIMARY_LIST_URL + "/api/v3/comics?free_type=1&ordering=-datetime_updated&offset=0&limit=50&platform=1",
-            step.request?.url)
+        val first = start(search, legacy)
+        assertTrue(first.url.startsWith(CopyMangaConfig.PRIMARY_LIST_URL + "/api/v3/comics?"))
+        val next = resume(search, first, missing, legacy)
+        assertTrue(next.url.startsWith(CopyMangaConfig.SECONDARY_LIST_URL + "/api/v3/comics?"))
+        resume(search, next, emptyCatalog, legacy)
         assertTrue(staticHost.values.isEmpty())
     }
 
     @Test
-    fun aDeadAdvertisedMirrorIsDroppedFromTheStoredList() {
-        val sites = CopyMangaSites({ host }, clock)
-        sites.record(listOf("https://mapi.example.org", "https://mapi.live.example"))
-        sites.markGood("https://mapi.example.org")
-        sites.markDead("https://mapi.example.org")
-        assertEquals("https://mapi.live.example", sites.contentOrigin())
-        // Compiled seeds remain as bootstrap fallbacks for the next session.
-        assertTrue("https://mapi.elfgjfghkk.club" in sites.availableHosts())
+    fun aDeadAdvertisedMirrorLosesPriorityButRemainsAReviewedFallback() {
+        val sites = CopyMangaSites({ host }, clock, mirror = true, config = CopyMangaConfig())
+        sites.record(listOf(CopyMangaConfig.PRIMARY_CONTENT_URL, CopyMangaConfig.SECONDARY_CONTENT_URL))
+        sites.markGood(CopyMangaConfig.PRIMARY_CONTENT_URL)
+        sites.markDead(CopyMangaConfig.PRIMARY_CONTENT_URL)
+        val restarted = CopyMangaSites({ host }, clock, mirror = true, config = CopyMangaConfig())
+        assertEquals(CopyMangaConfig.SECONDARY_CONTENT_URL, restarted.origin())
+        assertTrue(CopyMangaConfig.PRIMARY_CONTENT_URL in restarted.availableHosts())
     }
 
     @Test
-    fun chaptersStillUseTheCachedGroupSnapshotInsteadOfRediscovering() {
+    fun chaptersUseTheCachedGroupSnapshotOnlyForReviewedContentHosts() {
         val snapshot = CopyMangaGroupSnapshot("example", CopyMangaConfig.PRIMARY_CONTENT_URL, clock.now().epochSeconds,
             listOf(CopyMangaChapterGroup("default", "Main", 1)))
-        val carried = item.copy(extensions = mapOf(COPYMANGA_GROUPS to CopyMangaJson.encodeToString(snapshot)))
-        val operation = PluginOperation(PluginOperationKind.CHAPTERS, MediaKind.MANGA, item = carried)
-        // Discovery happens first for a new session, then the cached snapshot is used.
-        val discovery = start(operation, plugin)
-        val step = resume(operation, discovery, network2, plugin = plugin)
-        assertEquals("https://mapi.elfgjfghkk.club/api/v3/comic/example/group/default/chapters?limit=500&offset=0&platform=1",
-            step.request?.url)
+        fun chapters(origin: String): String {
+            val carried = item.copy(extensions = mapOf(COPYMANGA_GROUPS to CopyMangaJson.encodeToString(snapshot.copy(origin = origin))))
+            return start(PluginOperation(PluginOperationKind.CHAPTERS, MediaKind.MANGA, item = carried)).url
+        }
+        assertEquals(CopyMangaConfig.PRIMARY_CONTENT_URL + "/api/v3/comic/example/group/default/chapters?limit=500&offset=0&platform=1",
+            chapters(snapshot.origin))
+        assertEquals(CopyMangaConfig.PRIMARY_CONTENT_URL + "/api/v3/comic2/example?platform=1", chapters("https://unreviewed.invalid"))
     }
 
-    private fun start(operation: PluginOperation, target: CopyMangaPlugin): PluginStep =
+    private val PluginStep.url get() = assertNotNull(request).url
+
+    private fun start(operation: PluginOperation, target: CopyMangaPlugin = plugin): PluginStep =
         PluginJson.decodeFromString(target.start(PluginJson.encodeToString(operation)))
 
-    private fun resume(operation: PluginOperation, step: PluginStep, body: String, plugin: CopyMangaPlugin,
+    private fun resume(operation: PluginOperation, step: PluginStep, body: String, target: CopyMangaPlugin = plugin,
         status: Int = 200): PluginStep =
-        PluginJson.decodeFromString(plugin.resume(PluginJson.encodeToString(operation), step.context,
-            PluginJson.encodeToString(SourceResponse(assertNotNull(step.request).url, status, emptyMap(), body))))
+        PluginJson.decodeFromString(target.resume(PluginJson.encodeToString(operation), step.context,
+            PluginJson.encodeToString(SourceResponse(step.url, status, emptyMap(), body))))
 
     private class FakeHost(
         private val capabilities: Set<String> = setOf(COPYMANGA_STORAGE_CAPABILITY, COPYMANGA_TRANSPORT_FAILURE_CAPABILITY),

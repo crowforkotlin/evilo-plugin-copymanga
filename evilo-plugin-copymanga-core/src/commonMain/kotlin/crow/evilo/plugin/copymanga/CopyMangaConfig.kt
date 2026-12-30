@@ -29,11 +29,9 @@ data class CopyMangaConfig(
 
     /** Reviewed CopyManga origins this provider is willing to call. */
     companion object {
-        /** Primary list origin reported by `/api/v3/system/network2`. */
-        const val PRIMARY_LIST_URL = "https://api.copy202601.com"
-
-        /** First fallback list origin; identical catalog contents. */
-        const val SECONDARY_LIST_URL = "https://api.copy202602.com"
+        /** Cold-start list seeds. A successful catalog request takes priority on subsequent visits. */
+        const val PRIMARY_LIST_URL = "https://api.copy202602.com"
+        const val SECONDARY_LIST_URL = "https://api.mangacopy.com"
 
         /**
          * Primary mirror; the only host family that serves details, chapters, and images.
@@ -50,9 +48,9 @@ data class CopyMangaConfig(
         val LIST_BASE_URLS: Set<String> = setOf(
             PRIMARY_LIST_URL,
             SECONDARY_LIST_URL,
+            "https://api.copy202601.com",
             "https://api.copy-manga.com",
             "https://api.copy2000.online",
-            "https://api.mangacopy.com",
         )
 
         /** Every mirror verified to serve `/api/v3/comic2/{pathWord}` and chapter endpoints. */

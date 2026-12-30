@@ -21,7 +21,9 @@ internal const val COPYMANGA_TRANSPORT_FAILURE_STATUS = 0
 
 internal const val COPYMANGA_NETWORK_PATH = "/api/v3/system/network2"
 
-private const val SITES_KEY = "copymanga.sites.v1"
+private const val CONTENT_SITES_KEY = "copymanga.sites.v1"
+private const val LIST_SITES_KEY = "$CONTENT_SITES_KEY.list"
+private const val REFRESH_SECONDS = 24 * 60 * 60L
 private const val ANIME_TOKEN_KEY = "copymanga.anime.guest_token.v1"
 private const val SITES_VALUE_LIMIT = 16 * 1024
 private const val MAX_SITES = 16
@@ -45,20 +47,18 @@ private val copyMangaHostPattern = Regex(
     "[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+",
 )
 
-/**
- * Provider-published detail mirrors.
- *
- * `GET /api/v3/system/network2` returns the provider's current `mapi.*` route groups in
- * `results.api`. The groups are ordered by infrastructure batch, not by liveness, so a
- * retired family can stay in the payload. This cache keeps every advertised candidate
- * plus the last origin that answered, and the operation rotates through that list when
- * an exchange fails.
- */
+/** An independent route table per API family. Discovery ranks reviewed origins; it cannot grant new ones. */
 internal class CopyMangaSites(
     private val host: () -> EviloHostService?,
     private val clock: Clock,
-    private val builtIn: List<String> = CopyMangaConfig.CONTENT_BASE_URLS.toList(),
+    private val mirror: Boolean,
+    config: CopyMangaConfig,
 ) {
+    private val key = if (mirror) CONTENT_SITES_KEY else LIST_SITES_KEY
+    private val allowed = if (mirror) CopyMangaConfig.CONTENT_BASE_URLS else CopyMangaConfig.LIST_BASE_URLS
+    private val defaultOrigin = if (mirror) config.contentBaseUrl else config.listBaseUrl
+    private val builtIn = (listOf(defaultOrigin) + allowed).distinct()
+
     @Serializable
     internal data class Snapshot(
         val hosts: List<String> = emptyList(),
@@ -70,86 +70,63 @@ internal class CopyMangaSites(
     private var cached: Snapshot? = null
     private var loaded = false
 
-    /** One discovery exchange per plugin session; the first operation is the page entry. */
-    private var refreshed = false
+    private var refreshAttempt: Long? = null
+    private val enabled get() = COPYMANGA_TRANSPORT_FAILURE_CAPABILITY in capabilities
 
-    fun supportsTransportFailure(): Boolean = COPYMANGA_TRANSPORT_FAILURE_CAPABILITY in capabilities
+    private fun reviewed(value: String): String? = copyMangaValidOrigin(value)?.takeIf { it in allowed }
 
-    /** The host that last answered, else the first advertised or compiled host. */
-    fun contentOrigin(): String =
-        snapshot()?.good?.let(::copyMangaValidOrigin)
-            ?: snapshot()?.hosts?.firstOrNull()?.let(::copyMangaValidOrigin)
-            ?: builtIn.first()
+    fun origin(carried: String? = null): String = carried?.let(::reviewed) ?: availableHosts().first()
 
-    /** Origins worth trying for content requests: advertised first, compiled seeds next. */
-    fun availableHosts(): List<String> =
-        (snapshot()?.hosts.orEmpty() + builtIn).mapNotNull(::copyMangaValidOrigin).distinct()
-
-    fun knownOrigin(value: String): String? = copyMangaValidOrigin(value)
-
-    /** The bootstrap for this session's discovery exchange, or null when none is due. */
-    fun beginRefresh(): String? {
-        if (!supportsTransportFailure() || refreshed) return null
-        refreshed = true
-        return bootstraps().firstOrNull()
+    fun availableHosts(): List<String> {
+        val current = snapshot() ?: return builtIn
+        return (listOfNotNull(current.good) + current.hosts + builtIn).distinct()
     }
 
-    fun nextBootstrap(attempted: List<String>): String? =
-        bootstraps().firstOrNull { it !in attempted }
-
-    private fun bootstraps(): List<String> =
-        (listOfNotNull(snapshot()?.good?.let(::copyMangaValidOrigin)) + builtIn)
-            .mapNotNull(::copyMangaValidOrigin).distinct()
+    /** Only refresh on a failed request. Never put discovery on the path to a healthy first page. */
+    fun beginRefresh(): Boolean {
+        if (!enabled) return false
+        val now = clock.now().epochSeconds
+        val latest = refreshAttempt ?: snapshot()?.fetchedAt ?: 0L
+        if (latest > 0 && now - latest in 0L until REFRESH_SECONDS) return false
+        refreshAttempt = now
+        return true
+    }
 
     /** Parses `results.api`, flattening its host groups. Null means the payload is unusable. */
     fun parse(body: String): List<String>? {
-        val root = runCatching { CopyMangaJson.parseToJsonElement(body.removePrefix("﻿")) }
-            .getOrNull() as? JsonObject ?: return null
-        if ((root["code"] as? JsonPrimitive)?.contentOrNull?.trim() != "200") return null
-        // Some routes JSON-encode `results` inside a string; unwrap it before reading `api`.
-        val results = root["results"]?.let(CopyMangaJson::unpack) as? JsonObject ?: return null
-        val groups = results["api"]?.let(CopyMangaJson::unpack) as? JsonArray ?: return null
-        val hosts = groups.flatMap { group ->
-            (group as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull } ?: emptyList()
-        }.mapNotNull(::copyMangaValidOrigin).distinct().take(MAX_SITES)
+        val routes = try {
+            val root = CopyMangaJson.parseToJsonElement(body.removePrefix("\uFEFF")) as? JsonObject ?: return null
+            if ((root["code"] as? JsonPrimitive)?.contentOrNull?.trim() != "200") return null
+            val results = root["results"]?.let(CopyMangaJson::unpack) as? JsonObject ?: return null
+            results["api"]?.let(CopyMangaJson::unpack) as? JsonArray ?: return null
+        } catch (_: IllegalArgumentException) {
+            return null
+        }
+        val hosts = routes.asSequence().flatMap { group ->
+            if (group is JsonArray) group.asSequence() else sequenceOf(group)
+        }.mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.let(::reviewed) }
+            .distinct().take(MAX_SITES).toList()
         return hosts.takeIf { it.isNotEmpty() }
     }
 
-    /** Replaces the advertised list; keeps the previous working host when still advertised. */
     fun record(hosts: List<String>) {
-        if (hosts.isEmpty()) return
-        val previous = snapshot()
-        // Prefer what already answered, then a compiled seed: the provider payload can
-        // list a retired batch before the live one, so its order alone is no signal.
-        val good = previous?.good?.takeIf { it in hosts }
-            ?: builtIn.firstOrNull { it in hosts }
-            ?: previous?.hosts?.firstOrNull { it in hosts }
-            ?: hosts.first()
-        val next = Snapshot(hosts, good, clock.now().epochSeconds)
-        cached = next
-        write(next)
+        val valid = hosts.mapNotNull(::reviewed).distinct().take(MAX_SITES)
+        if (valid.isEmpty()) return
+        write(Snapshot(valid, snapshot()?.good?.takeIf { it in valid }, clock.now().epochSeconds))
     }
 
-    /** Remembers the origin that just answered, so the next operation starts there. */
+    /** A parsed business response, not just a successful discovery request, pins the route. */
     fun markGood(origin: String) {
-        val valid = copyMangaValidOrigin(origin) ?: return
+        if (!enabled || origin !in allowed) return
         val current = snapshot() ?: Snapshot()
-        if (current.good == valid) return
-        val next = current.copy(good = valid)
-        cached = next
-        write(next)
+        if (current.good != origin) write(current.copy(good = origin))
     }
 
-    /** Drops an advertised origin that did not answer, so later sessions stop trying it. */
     fun markDead(origin: String) {
-        val valid = copyMangaValidOrigin(origin) ?: return
         val current = snapshot() ?: return
-        if (valid !in current.hosts) return
-        val hosts = current.hosts - valid
-        val next = current.copy(hosts = hosts,
-            good = current.good?.takeIf { it != valid } ?: hosts.firstOrNull())
-        cached = next
-        write(next)
+        if (origin == current.good || origin in current.hosts) {
+            write(current.copy(hosts = current.hosts - origin, good = current.good?.takeUnless { it == origin }))
+        }
     }
 
     private var cachedAnimeToken: String? = null
@@ -178,7 +155,7 @@ internal class CopyMangaSites(
             loaded = true
             cached = read()
         }
-        return cached?.takeIf { it.hosts.isNotEmpty() || it.good != null }
+        return cached
     }
 
     private fun service(): EviloHostService? = runCatching { host() }.getOrNull()
@@ -189,22 +166,18 @@ internal class CopyMangaSites(
     }
 
     private fun read(): Snapshot? {
-        if (COPYMANGA_STORAGE_CAPABILITY !in capabilities) return null
-        val value = runCatching { service()?.readValue(SITES_KEY) }.getOrNull()?.takeIf { it.length <= SITES_VALUE_LIMIT } ?: return null
+        if (!enabled || COPYMANGA_STORAGE_CAPABILITY !in capabilities) return null
+        val value = runCatching { service()?.readValue(key) }.getOrNull()?.takeIf { it.length <= SITES_VALUE_LIMIT } ?: return null
         val stored = runCatching { CopyMangaJson.decodeFromString<Snapshot>(value) }.getOrNull() ?: return null
-        val hosts = stored.hosts.mapNotNull(::copyMangaValidOrigin).distinct().take(MAX_SITES)
-        val good = stored.good?.let(::copyMangaValidOrigin)?.takeIf { it in hosts }
-        if (hosts.isEmpty() && good == null) return null
-        return Snapshot(hosts, good, stored.fetchedAt.coerceAtLeast(0))
+        val hosts = stored.hosts.mapNotNull(::reviewed).distinct().take(MAX_SITES)
+        return Snapshot(hosts, stored.good?.let(::reviewed), stored.fetchedAt.coerceAtLeast(0))
     }
 
     private fun write(snapshot: Snapshot) {
+        cached = snapshot
         if (COPYMANGA_STORAGE_CAPABILITY !in capabilities) return
-        val hosts = snapshot.hosts.mapNotNull(::copyMangaValidOrigin).distinct().take(MAX_SITES)
-        val good = snapshot.good?.let(::copyMangaValidOrigin)
-        if (hosts.isEmpty() && good == null) return
-        val value = CopyMangaJson.encodeToString(Snapshot.serializer(), Snapshot(hosts, good, snapshot.fetchedAt))
+        val value = CopyMangaJson.encodeToString(Snapshot.serializer(), snapshot)
         if (value.length > SITES_VALUE_LIMIT) return
-        runCatching { service()?.writeValue(SITES_KEY, value) }
+        runCatching { service()?.writeValue(key, value) }
     }
 }

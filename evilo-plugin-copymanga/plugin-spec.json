@@ -2,8 +2,8 @@
   "descriptor": {
     "id": "crow.evilo.source.copymanga",
     "name": "CopyManga",
-    "version": "1.0.3",
-    "versionCode": 4,
+    "version": "1.0.4",
+    "versionCode": 5,
     "protocol": {"optionalCapabilities": ["configuration.filters.v1", "storage.kv.v1", "http.transport-failure.v1", "media.library.v1"]},
     "configuration": {
       "groups": [{"id": "requests", "label": {"fallback": "Provider requests"}, "fields": [

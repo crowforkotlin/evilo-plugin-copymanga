@@ -195,7 +195,7 @@ internal class CopyMangaParser(
             val url = checkNotNull(images[imageIndex]?.url?.takeIf { it.isNotBlank() }) {
                 "CopyManga returned an image without a URL."
             }
-            Page(index, copyMangaImageUrl(url), CopyMangaRequests.IMAGE_HEADERS)
+            Page(index, copyMangaImageUrl(url))
         }
         val extensions = mutableMapOf<String, String>()
         put(extensions, "uuid", contents.uuid ?: chapter.id)
@@ -291,7 +291,7 @@ internal class CopyMangaParser(
             ?.trim()
             ?.takeIf { it.isNotEmpty() }
         val pages = illustrationUrls.mapIndexed { index, url ->
-            Page(index, url, CopyMangaRequests.IMAGE_HEADERS)
+            Page(index, url)
         }
         check(cleaned != null || pages.isNotEmpty()) { "CopyManga novel volume returned empty content." }
         val extensions = mutableMapOf<String, String>()
@@ -521,7 +521,7 @@ internal class CopyMangaParser(
         if (response.statusCode !in 200..299) {
             // Status 0 means the host delivered no response at all (DNS, connect, TLS,
             // timeout), so another mirror may still answer this request.
-            throw CopyMangaApiException(response.statusCode, null, "CopyManga HTTP ${response.statusCode}.",
+            throw CopyMangaApiException(response.statusCode, null, copyMangaHttpFailure(response.statusCode),
                 retryable = response.statusCode == COPYMANGA_TRANSPORT_FAILURE_STATUS ||
                     response.statusCode in setOf(403, 404, 408, 421, 425) || response.statusCode in 500..599)
         }
@@ -538,7 +538,7 @@ internal class CopyMangaParser(
         }
         val results = envelope.results?.let(CopyMangaJson::unpack)
         if (results == null || results is JsonNull) {
-            missingPayload(response, "CopyManga returned an empty payload; details, chapters, and images require a mapi.* mirror.")
+            missingPayload(response, "CopyManga returned an empty payload.")
         }
         return CopyMangaJson.decodeFromJsonElement(results)
     }

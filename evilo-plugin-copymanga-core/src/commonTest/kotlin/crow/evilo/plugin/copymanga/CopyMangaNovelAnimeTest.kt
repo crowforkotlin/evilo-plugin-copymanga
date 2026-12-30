@@ -158,12 +158,14 @@ class CopyMangaNovelAnimeTest {
                 )
             } else {
                 assertEquals("https://s3.mangafunb.fun/book/duerxineiyadejiari/vol1.txt", req.url)
+                assertEquals(mapOf("User-Agent" to CopyMangaSigner.USER_AGENT), req.headers)
                 SourceResponse(req.url, 200, emptyMap(), "﻿第一卷 序\r\n正文段落。")
             }
         }
         val content = contentStep.result!!.content!!
         assertEquals("第一卷 序\n正文段落。", content.text)
         assertEquals(1, content.images.size)
+        assertTrue(content.images.single().headers.isEmpty())
         assertEquals("https://s3.mangafunb.fun/book/duerxineiyadejiari/imgs/1.jpg", content.images.single().imageUrl)
     }
 

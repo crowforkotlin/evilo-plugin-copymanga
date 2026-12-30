@@ -3,10 +3,9 @@
 The WASI entrypoint binds `CopyMangaPlugin` to `EviloPluginService`. Portable
 core code builds HTTP requests and parses responses; evilo owns asynchronous
 network execution and cancellation. `CopyMangaSource` remains the legacy API 2
-wrapper. New source metadata is version `1.0.1`, version code `2`, canonical ID
-`crow.evilo.source.copymanga`, manga kind, Chinese language. Existing published
-`1.0.0` catalog/package files remain unchanged; the source change is not a signed
-or published release.
+wrapper. Source metadata is version `1.0.4`, version code `5`, canonical ID
+`crow.evilo.source.copymanga`, for manga, novels and anime. This source revision
+does not replace any existing signed package or published catalog entry.
 
 ## API contract notes
 
@@ -22,7 +21,7 @@ Chapter and detail requests use the following endpoints and rules:
 - Details and chapter discovery fall back to nested `comic.groups` when top-level
   `results.groups` is absent or empty, while retaining a genuinely empty group
   object as empty rather than assuming a `default` group.
-- Client headers use `platform=1`, `version=3.1.1`, `Accept: */*`, `webp=1`, and
+- Work API headers use `platform=1`, `version=3.1.1`, `Accept: */*`, `webp=1`, and
   omit `source` and `dt` (avoiding `source=copyApp` errors and `platform=3`
   version-dependent `code:210` rejections or content cropping). HMAC timestamps
   remain fresh per request. Empty/missing `chapter.contents` counts as a retryable
@@ -38,33 +37,38 @@ Chapter and detail requests use the following endpoints and rules:
 | Chapters | Fresh detail groups or discovery, then grouped `/chapters?limit=500&offset=…&platform=1` |
 | Images | `/api/v3/comic/{path_word}/chapter/{uuid}?platform=1` on a content mirror |
 
-List hosts are `api.copy202601.com` (default), `api.copy202602.com`,
-`api.copy-manga.com`, `api.copy2000.online` and `api.mangacopy.com`.
+List hosts are `api.copy202602.com` (default), `api.mangacopy.com`,
+`api.copy202601.com`, `api.copy-manga.com` and `api.copy2000.online`.
 Content hosts are `mapi.elfgjfghkk.club` (default),
 `mapi.fgjfghkkcenter.club` and `mapi.fgjfghkk.club`; the former
 `mapi.hotmangasd.com` / `g` / `f` family no longer resolves in public DNS
 (NXDOMAIN, verified 2026-12-12). Both configured origins must belong to their
 respective reviewed set; passing a list host for content is rejected.
 
-The compiled content hosts are seeds, not the whole table. On the first
-operation of a session (entering the plugin page) the plugin asks a content
-mirror for `/api/v3/system/network2`, flattens and validates the host groups in
-`results.api`, and stores them through the host's `storage.kv.v1` store. The
-origin that last answered is preferred; the provider payload can list a retired
-batch before the live one, so its order alone is not trusted. When the plugin
-also declares `http.transport-failure.v1`, an exchange that receives no
-response resumes as `statusCode = 0` and the operation moves to the next
-advertised or compiled mirror instead of failing. Hosts that do not advertise
-those capabilities run with the static table only. Declaring
-`media.library.v1` keeps saved-work reopen references valid; item URLs
-therefore carry no query string.
+A healthy session begins with the requested operation, not a probe. The list
+family (manga catalogs and novels) and content family (manga details, chapter
+APIs and anime) remember a successful origin independently via `storage.kv.v1`.
+A carried work or chapter origin must belong to the appropriate reviewed set.
+On a transport failure, try the next candidate directly. On a reachable but
+unusable API payload, the plugin can reorder untried candidates once per day
+per family using `/api/v3/system/network2` (`?platform=3` on the list API).
+Only 2xx responses from that exact request with provider code 200 can update
+the table. Flat and grouped `results.api` entries are intersected with each
+family's reviewed set. Discovery never grants a new destination, starts an
+unrelated API family, or restarts a partially completed page or chapter group.
+Hosts without `http.transport-failure.v1` use the static routes. Without
+`storage.kv.v1` routing state lasts only for the session. `media.library.v1`
+keeps saved-work reopen references valid; item URLs carry no query string.
 
-API requests include `platform: 1`, `version: 3.1.1`, `Accept: */*`,
+The list discovery request uses JSON, platform 3 and `source: copyApp` only
+for that route table, without operation or account state. Work API requests
+include `platform: 1`, `version: 3.1.1`, `Accept: */*`,
 `webp: 1` and per-request `X-Auth-Timestamp`, `tapString`, HMAC-SHA256
 `X-Auth-Signature`. List requests retain `COPY/3.1.1`, referer and umstring;
 content mirrors retain the Android browser UA and `X-Requested-With` used by
-the existing implementation. No `source`, `dt`, cookies, blank Authorization,
-Host, Origin, forwarding headers or proxy credentials are sent. The published
+the existing implementation. Work requests omit `source` and `dt`. The plugin
+does not set cookies, blank Authorization, Host, Origin, forwarding headers or
+proxy credentials. The published
 client HMAC protocol constant is unrelated to the Ed25519 package-signing key.
 
 Numeric/string code, numeric fields, optional nulls and JSON-encoded result
@@ -74,7 +78,9 @@ rejection fail with their diagnostic reason. Unknown optional fields are ignored
 Missing/empty `words` preserves all returned images; valid optional permutations
 are applied without dropping or duplicating pages. Returned CDN subdomain and
 path are retained, limited to reviewed HTTPS `s0`, `s3`, and `sa` through `sz`
-under `mangafunb.fun`. Images use only a User-Agent, not API headers.
+under `mangafunb.fun`. Covers, chapter images and novel illustrations use the
+platform's ordinary image request defaults, without API identity or account
+headers. Novel text and video streams have separate request policies.
 
 The generic plugin fills short search pages by actual counts. Chapter groups
 are carried in a five-minute per-item snapshot; absent/malformed/expired snapshots
@@ -82,9 +88,10 @@ rediscover. Default group comes first, remaining groups sort by path word, and
 server order is retained within each group. Chapter batches and continuation
 state are explicit, so interleaved operations share no mutable last-request state.
 
-HTTP 403/404/408/421/425/5xx, invalid envelope, missing payload, advertised
-non-empty group with no chapters, and empty/missing chapter images retry each
-remaining reviewed mirror once for that request. Business code 210/401, locks
+For work API requests, HTTP 403/404/408/421/425/5xx, invalid envelopes, missing
+payloads, advertised non-empty groups with no chapters and empty chapter image
+lists can trigger a retry at each remaining reviewed mirror once. This does not
+retry image bytes or change their CDN origin. Business code 210/401, locks
 and malformed identities/orders are not retried. The successful origin is carried
 on details/chapters for subsequent operations.
 
@@ -96,10 +103,11 @@ retained rather than accepting a different origin/path/query. Ktor-normalized
 URL equivalence is not established as the reported failure and remains a
 compatibility consideration for noncanonical IDs.
 
-DNS/connect/host-timeout failures occur before `SourceResponse`; SDK 2.0.0 has
-no transport-failure continuation, so the guest cannot retry them. They remain
-host errors. Coroutine cancellation is not swallowed and no partial chapter
-list is published on a failed host operation.
+When negotiated, `http.transport-failure.v1` resumes network failures and
+transport timeouts with `statusCode = 0`. This means no response, not an HTTP
+status. If all candidates fail, report no response or preserve an earlier real
+HTTP error. Policy failures, cancellation and response limits do not use this
+continuation. A failed operation never publishes a partial chapter list.
 
 The host bounds requests/responses and disables redirects and ambient cookies.
 Plugin code retains reviewed origins and CDN limits. SDK 2.0.0 has no serialized
@@ -121,13 +129,13 @@ bytes/hashes/source references immutable. A new signed release requires actual
 source revision, external publisher-owned authority and export-generated hashes.
 No signing key or sample trust identity is copied for this correction.
 
-Regression source covers chapter discovery/list/content requests and required
-header pair, missing `words` with complete server order, empty image payload
-mirror retries, limits, source identity and existing parsing behavior.
-Builds, tests, formatters, linters, live API probing and device runs were not run.
-For separate authorization, from this repository with JDK 21 and compatible Node:
+The regression tests use fixtures to check list and content routing, retry
+limits, image URLs and headers, chapter order with and without `words`, and
+source identity. They do not contact the provider or verify CDN availability.
+
+From the repository root, use JDK 21 and a compatible Node.js runtime:
 
 ```sh
-./gradlew :evilo-plugin-copymanga-core:jvmTest -Pevilo.useLocalSdk
-./gradlew :evilo-plugin-copymanga-core:wasmWasiNodeTest -Pevilo.useLocalSdk
+./gradlew :evilo-plugin-copymanga-core:jvmTest :evilo-plugin-copymanga-core:wasmWasiNodeTest
+./gradlew :evilo-plugin-build-logic:plugin:test :evilo-plugin-copymanga:compileKotlinWasmWasi
 ```

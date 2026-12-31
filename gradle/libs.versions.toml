@@ -1,9 +1,9 @@
 [versions]
 kotlincrypto = "0.8.0"
-kotlin = "2.4.0"
+kotlin = "2.4.10"
 wasmline = "1.0.0-beta1"
-evilo-plugin-sdk = "2.0.1"
-kotlinx-serialization = "1.11.0"
+evilo-plugin-sdk = "2.1.0"
+kotlinx-serialization = "1.12.0"
 jvm = "21"
 
 [libraries]

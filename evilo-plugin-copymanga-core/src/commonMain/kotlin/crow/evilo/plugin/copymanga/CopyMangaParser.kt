@@ -1,16 +1,20 @@
 package crow.evilo.plugin.copymanga
 
 import crow.evilo.model.MediaChapter
+import crow.evilo.model.MediaChapterGroup
 import crow.evilo.model.MediaContent
 import crow.evilo.model.MediaId
 import crow.evilo.model.MediaItem
 import crow.evilo.model.MediaKind
 import crow.evilo.model.MediaStream
 import crow.evilo.model.Page
+import crow.evilo.model.isMediaMetadataText
 import crow.evilo.plugin.api.SourceResponse
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.decodeFromJsonElement
@@ -50,6 +54,13 @@ internal class CopyMangaParser(
     private val config: CopyMangaConfig,
     private val clock: Clock,
 ) {
+    fun catalogChoices(kind: MediaKind, response: SourceResponse): CopyMangaCatalogChoices {
+        val tags = readResults<JsonElement>(response)
+        if (tags !is JsonObject && tags !is JsonArray)
+            missingPayload(response, "CopyManga returned invalid catalog tags.")
+        return CopyMangaCatalogChoices(kind, tags, clock.now().epochSeconds)
+    }
+
     fun catalog(response: SourceResponse, offset: Long, limit: Int): CopyMangaCatalogPage {
         val results = readResults<CopyMangaList<CopyMangaComic>>(response)
         val comics = checkNotNull(results.list) { "CopyManga search results contain no list." }
@@ -105,7 +116,8 @@ internal class CopyMangaParser(
         if (snapshot.mangaId != item.id.value || copyMangaValidOrigin(snapshot.origin) != snapshot.origin ||
             snapshot.fetchedAt < 0 || snapshot.fetchedAt > now || now - snapshot.fetchedAt >= GROUP_CACHE_SECONDS ||
             snapshot.groups.size > MAX_CHAPTER_GROUPS ||
-            snapshot.groups.any { !validId(it.pathWord) || it.name.isBlank() || it.name.length > 512 || (it.count ?: 0) < 0 } ||
+            snapshot.groups.any { !validId(it.pathWord) || !isMediaMetadataText(it.pathWord) ||
+                it.name.isBlank() || it.name.length > 512 || (it.count ?: 0) < 0 } ||
             snapshot.groups.map { it.pathWord }.toSet().size != snapshot.groups.size
         ) return null
         return snapshot
@@ -150,7 +162,8 @@ internal class CopyMangaParser(
             MediaChapter(
                 itemId = mangaId,
                 id = id,
-                title = (if (context.groups.size > 1) "${group.name}: $name" else name).take(512),
+                title = name.take(512),
+                group = MediaChapterGroup(group.pathWord, group.name.takeIf { isMediaMetadataText(it) }),
                 url = copyMangaPagesUrl(origin, mangaId.value, id),
                 number = entry.ordered?.takeIf { it > 0 } ?: entry.index ?: entry.ordered,
                 extensions = extensions,
@@ -441,7 +454,8 @@ internal class CopyMangaParser(
         check(values.size <= MAX_CHAPTER_GROUPS) { "CopyManga returned more than 64 chapter groups." }
         return values.map { (key, group) ->
             val pathWord = requiredId(key.takeIf { it.isNotBlank() } ?: group?.pathWord, "chapter group")
-            check(group?.pathWord.isNullOrBlank() || group?.pathWord == pathWord) {
+            check(isMediaMetadataText(pathWord)) { "Invalid CopyManga chapter group ID." }
+            check(group?.pathWord.isNullOrBlank() || group.pathWord == pathWord) {
                 "CopyManga chapter group key does not match its path_word."
             }
             val count = group?.count

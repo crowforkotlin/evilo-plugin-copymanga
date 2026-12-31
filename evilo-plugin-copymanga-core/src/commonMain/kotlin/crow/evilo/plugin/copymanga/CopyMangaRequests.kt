@@ -1,5 +1,7 @@
 package crow.evilo.plugin.copymanga
 
+import crow.evilo.model.MediaKind
+import crow.evilo.plugin.api.PluginFilterValue
 import crow.evilo.plugin.api.SourceRequest
 import kotlin.time.Clock
 
@@ -84,12 +86,28 @@ internal class CopyMangaRequests(private val clock: Clock) {
     }
 }
 
-internal fun copyMangaSearchPath(query: String, offset: Long, limit: Int): String {
-    require(offset >= 0 && limit > 0) { "Invalid CopyManga search pagination." }
+internal fun copyMangaSearchPath(query: String, offset: Long, limit: Int): String =
+    copyMangaListPath(MediaKind.MANGA, query, offset, limit, emptyMap())
+
+internal fun copyMangaListPath(kind: MediaKind, query: String, offset: Long, limit: Int,
+    filters: Map<String, PluginFilterValue>, selections: Map<String, String> = emptyMap()): String {
+    require(offset >= 0 && limit > 0) { "Invalid CopyManga pagination." }
     val path = if (query.isBlank()) {
-        "/api/v3/comics?free_type=1&ordering=-datetime_updated"
+        val endpoint = when (kind) {
+            MediaKind.MANGA -> "comics"
+            MediaKind.NOVEL -> "books"
+            MediaKind.ANIME -> "cartoons"
+            else -> error("Unsupported CopyManga catalog.")
+        }
+        "/api/v3/$endpoint?free_type=1&${copyMangaCatalogParameters(kind, filters, selections)}"
     } else {
-        "/api/v3/search/comic?q=${encodeCopyMangaComponent(query)}&q_type="
+        val term = encodeCopyMangaComponent(query)
+        when (kind) {
+            MediaKind.MANGA -> "/api/v3/search/comic?q=$term&q_type="
+            MediaKind.NOVEL -> "/api/v3/search/books?q=$term"
+            MediaKind.ANIME -> "/api/v3/search/cartoon?free_type=1&q=$term"
+            else -> error("Unsupported CopyManga search.")
+        }
     }
     return "$path&offset=$offset&limit=$limit&platform=${CopyMangaSigner.PLATFORM}"
 }
@@ -122,16 +140,6 @@ internal fun copyMangaNetworkUrl(origin: String, mirror: Boolean): String =
 
 // --- Light Novel paths (served on LIST_BASE_URLS) ---
 
-internal fun copyMangaNovelSearchPath(query: String, offset: Long, limit: Int): String {
-    require(offset >= 0 && limit > 0) { "Invalid CopyManga novel pagination." }
-    val path = if (query.isBlank()) {
-        "/api/v3/books?free_type=1&ordering=-datetime_updated"
-    } else {
-        "/api/v3/search/books?q=${encodeCopyMangaComponent(query)}"
-    }
-    return "$path&offset=$offset&limit=$limit&platform=${CopyMangaSigner.PLATFORM}"
-}
-
 internal fun copyMangaNovelDetailsPath(bookId: String): String =
     "/api/v3/book/${encodeCopyMangaPath(bookId)}?platform=${CopyMangaSigner.PLATFORM}"
 
@@ -148,16 +156,6 @@ internal fun copyMangaNovelVolumeUrl(origin: String, bookId: String, volumeId: S
     origin + copyMangaNovelVolumeDetailPath(bookId, volumeId)
 
 // --- Anime paths (served on CONTENT_BASE_URLS / mapi.*) ---
-
-internal fun copyMangaAnimeSearchPath(query: String, offset: Long, limit: Int): String {
-    require(offset >= 0 && limit > 0) { "Invalid CopyManga anime pagination." }
-    val path = if (query.isBlank()) {
-        "/api/v3/cartoons?free_type=1&ordering=-datetime_updated"
-    } else {
-        "/api/v3/search/cartoon?free_type=1&q=${encodeCopyMangaComponent(query)}"
-    }
-    return "$path&offset=$offset&limit=$limit&platform=1"
-}
 
 internal fun copyMangaAnimeDetailsPath(cartoonId: String): String =
     "/api/v3/cartoon2/${encodeCopyMangaPath(cartoonId)}?platform=1"

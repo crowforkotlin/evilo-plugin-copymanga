@@ -1,0 +1,53 @@
+{
+    "name": "CopyManga plugins",
+    "plugins": [
+        {
+            "authors": [
+                "evilo contributors"
+            ],
+            "overseas": true,
+            "nsfw": true,
+            "description": "CopyManga manga, light novel, and anime catalog and search with metadata, mirror-served details, chapter groups, ordered image pages, novel volumes with illustrations, and HLS anime streams.",
+            "createdAt": "2026-11-09",
+            "id": "crow.evilo.source.copymanga",
+            "name": "CopyManga",
+            "kinds": [
+                "manga",
+                "novel",
+                "anime"
+            ],
+            "languages": [
+                "zh"
+            ],
+            "protocol": {
+                "optionalCapabilities": [
+                    "configuration.filters.v1",
+                    "configuration.scoped-filters.v1",
+                    "storage.kv.v1",
+                    "http.transport-failure.v1",
+                    "media.library.v1"
+                ]
+            },
+            "sourceUrl": "https://github.com/crowforkotlin/evilo-plugin-copymanga",
+            "iconUrl": "https://raw.githubusercontent.com/crowforkotlin/evilo-plugin-copymanga/package-v1.0.5/releases/1.0.5/icon.png",
+            "availableVersions": [
+                {
+                    "version": "1.0.5",
+                    "versionCode": 6,
+                    "manifestUrl": "https://raw.githubusercontent.com/crowforkotlin/evilo-plugin-copymanga/package-v1.0.5/releases/1.0.5/manifest.wlm",
+                    "sourceRevision": "4c22acda1a8279ef3b0e724082c6fd508d7ebfba",
+                    "sourceArchiveUrl": "https://raw.githubusercontent.com/crowforkotlin/evilo-plugin-copymanga/package-v1.0.5/releases/1.0.5/crow.evilo.source.copymanga-1.0.5-sources.zip",
+                    "sourceArchiveSha256": "6e45114ea9ab02b2ac7612bba16e8cbc97c00d6174cdca5b0935cb83fc1cd881",
+                    "publishedAt": "2026-12-31T00:00:00Z",
+                    "sourceUrl": "https://github.com/crowforkotlin/evilo-plugin-copymanga/tree/4c22acda1a8279ef3b0e724082c6fd508d7ebfba",
+                    "signing": {
+                        "algorithm": "Ed25519",
+                        "keyId": "evilo-root-v1",
+                        "publicKeyHex": "cc42792de95ab03ba25ca9dda958b1951a976f5cedfd59e4f1d3190a08487bb1"
+                    },
+                    "manifestSha256": "06cfc3548775377cbb869b899aad4b0759472c8ca540c292badbd73f31f56af8"
+                }
+            ]
+        }
+    ]
+}

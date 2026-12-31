@@ -6,12 +6,19 @@ import crow.evilo.model.MediaKind
 import crow.evilo.plugin.api.EviloHostService
 import crow.evilo.plugin.api.EviloPluginService
 import crow.evilo.plugin.api.PluginDescriptor
+import crow.evilo.plugin.api.PluginFilterOptionQuery
+import crow.evilo.plugin.api.PluginFilterScope
+import crow.evilo.plugin.api.PluginFilterSurface
+import crow.evilo.plugin.api.PluginFilterValue
 import crow.evilo.plugin.api.PluginJson
 import crow.evilo.plugin.api.PluginOperation
 import crow.evilo.plugin.api.PluginOperationKind
 import crow.evilo.plugin.api.PluginResult
 import crow.evilo.plugin.api.PluginStep
 import crow.evilo.plugin.api.SourceResponse
+import crow.evilo.plugin.api.forFilterSurface
+import crow.evilo.plugin.api.resolvePluginFilterOptionDraft
+import crow.evilo.plugin.api.resolvePluginFilters
 import kotlinx.serialization.Serializable
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
@@ -31,7 +38,11 @@ internal data class CopyMangaContinuation(
     val items: List<MediaItem> = emptyList(),
     val chapters: CopyMangaChapterContext? = null,
     val exchanges: Int = 0,
-    val filters: Map<String, crow.evilo.plugin.api.PluginFilterValue> = emptyMap(),
+    val filters: Map<String, PluginFilterValue> = emptyMap(),
+    val filterSurface: PluginFilterSurface? = null,
+    val filterOptionQuery: PluginFilterOptionQuery? = null,
+    val loadingTags: Boolean = false,
+    val selections: Map<String, String> = emptyMap(),
     val requestLimit: Int? = null,
     val discoveryOrigin: String? = null,
     val lastHttpFailure: Int? = null,
@@ -52,6 +63,7 @@ internal data class CopyMangaAnimeAuth(
     val salt: String,
 )
 
+private const val CATALOG_CHOICES_TTL_SECONDS = 300L
 private const val ANIME_AUTH_REGISTER = "register"
 private const val ANIME_AUTH_LOGIN = "login"
 private val SUPPORTED_KINDS = setOf(MediaKind.MANGA, MediaKind.NOVEL, MediaKind.ANIME)
@@ -72,6 +84,7 @@ class CopyMangaPlugin(
     private val sites = CopyMangaSites(host, clock, mirror = true, config = config)
     private val listSites = CopyMangaSites(host, clock, mirror = false, config = config)
     private val description = PluginJson.encodeToString(descriptor)
+    private val catalogChoices = mutableMapOf<MediaKind, CopyMangaCatalogChoices>()
 
     init {
         require(
@@ -89,11 +102,31 @@ class CopyMangaPlugin(
 
     override fun start(operationJson: String): String {
         val operation = operation(operationJson)
-        return startOperation(operation, startContinuation(operation))
+        val needsTags = operation.operation == PluginOperationKind.FILTER_OPTIONS ||
+            operation.operation == PluginOperationKind.SEARCH && operation.query.isBlank() &&
+            catalogTagFields.any { !operation.filters[it]?.choiceIds.isNullOrEmpty() }
+        if (!needsTags) return startOperation(operation, startContinuation(operation))
+
+        // All fields for one media kind come from one response. No tag request on ordinary
+        // startup, and a filter query cannot change the currently displayed catalog.
+        val choices = catalogChoices[operation.kind]?.takeIf {
+            clock.now().epochSeconds - it.fetchedAt in 0L until CATALOG_CHOICES_TTL_SECONDS
+        }
+        return if (choices == null) requestStep(startContinuation(operation, loadingTags = true))
+            else withChoices(operation, choices)
     }
 
-    private fun startContinuation(operation: PluginOperation): CopyMangaContinuation {
-        val origin = operationOrigin(operation)
+    private fun withChoices(operation: PluginOperation, choices: CopyMangaCatalogChoices): String {
+        val query = operation.filterOptionQuery
+        if (query != null) {
+            val selected = operation.filters[query.fieldId]?.choiceIds.orEmpty()
+            return encode(PluginStep(result = PluginResult(filterOptions = choices.options(query, selected))))
+        }
+        return requestStep(startContinuation(operation).copy(selections = choices.selections(operation.filters)))
+    }
+
+    private fun startContinuation(operation: PluginOperation, loadingTags: Boolean = false): CopyMangaContinuation {
+        val origin = if (loadingTags) listSites.origin() else operationOrigin(operation)
         return CopyMangaContinuation(
             operation = operation.operation,
             query = operation.query,
@@ -104,6 +137,9 @@ class CopyMangaPlugin(
             attemptedOrigins = listOf(origin),
             offset = if (operation.operation == PluginOperationKind.SEARCH) searchOffset(operation) else 0,
             filters = operation.filters.toMap(),
+            filterSurface = operation.filterSurface,
+            filterOptionQuery = operation.filterOptionQuery,
+            loadingTags = loadingTags,
             requestLimit = if (operation.operation == PluginOperationKind.SEARCH) searchLimit(operation) else null,
             kind = operation.kind,
         )
@@ -121,7 +157,7 @@ class CopyMangaPlugin(
         else -> if (operation == PluginOperationKind.SEARCH) listSites else sites
     }
 
-    private fun routes(context: CopyMangaContinuation) = routes(context.kind, context.operation)
+    private fun routes(context: CopyMangaContinuation) = if (context.loadingTags) listSites else routes(context.kind, context.operation)
 
     private fun startOperation(operation: PluginOperation, initial: CopyMangaContinuation): String {
         if (operation.kind == MediaKind.MANGA && operation.operation == PluginOperationKind.CHAPTERS) {
@@ -164,7 +200,11 @@ class CopyMangaPlugin(
         }
 
         val completed = try {
-            when (operation.kind) {
+            if (continuation.loadingTags) {
+                val choices = parser.catalogChoices(operation.kind, response)
+                catalogChoices[operation.kind] = choices
+                withChoices(operation, choices)
+            } else when (operation.kind) {
                 MediaKind.NOVEL -> resumeNovel(operation, continuation, response)
                 MediaKind.ANIME -> resumeAnime(operation, continuation, response)
                 else -> resumeManga(operation, continuation, response)
@@ -400,25 +440,27 @@ class CopyMangaPlugin(
     }
 
     private fun requestUrl(context: CopyMangaContinuation): String {
+        if (context.loadingTags) return context.origin + copyMangaTagsPath(context.kind)
+        if (context.operation == PluginOperationKind.SEARCH) {
+            val remaining = requireNotNull(context.requestLimit) - context.items.size
+            return context.origin + copyMangaListPath(context.kind, context.query, context.offset, remaining,
+                context.filters, context.selections)
+        }
         context.novelTxtUrl?.let { return it }
-        val remaining = (context.requestLimit ?: if (context.query.isBlank()) COPYMANGA_CATALOG_LIMIT else COPYMANGA_SEARCH_LIMIT) - context.items.size
         val path = when (context.kind) {
             MediaKind.NOVEL -> when (context.operation) {
-                PluginOperationKind.SEARCH -> copyMangaNovelSearchPath(context.query, context.offset, remaining)
                 PluginOperationKind.DETAILS -> copyMangaNovelDetailsPath(requireNotNull(context.mangaId))
                 PluginOperationKind.CHAPTERS -> copyMangaNovelVolumesPath(requireNotNull(context.mangaId))
                 PluginOperationKind.CONTENT -> copyMangaNovelVolumeDetailPath(requireNotNull(context.mangaId), requireNotNull(context.chapterId))
                 else -> error("Unsupported CopyManga novel operation: ${context.operation}")
             }
             MediaKind.ANIME -> when (context.operation) {
-                PluginOperationKind.SEARCH -> copyMangaAnimeSearchPath(context.query, context.offset, remaining)
                 PluginOperationKind.DETAILS -> copyMangaAnimeDetailsPath(requireNotNull(context.mangaId))
                 PluginOperationKind.CHAPTERS -> copyMangaAnimeChaptersPath(requireNotNull(context.mangaId))
                 PluginOperationKind.CONTENT -> copyMangaAnimeVideoPath(requireNotNull(context.mangaId), requireNotNull(context.chapterId))
                 else -> error("Unsupported CopyManga anime operation: ${context.operation}")
             }
             else -> when (context.operation) {
-                PluginOperationKind.SEARCH -> copyMangaSearchPath(context.query, context.offset, remaining)
                 PluginOperationKind.DETAILS -> copyMangaDetailsPath(requireNotNull(context.mangaId))
                 PluginOperationKind.CHAPTERS -> context.chapters?.let(::copyMangaChaptersPath)
                     ?: copyMangaDetailsPath(requireNotNull(context.mangaId))
@@ -433,8 +475,27 @@ class CopyMangaPlugin(
 
     private fun operation(encoded: String): PluginOperation = PluginJson.decodeFromString<PluginOperation>(encoded).also {
         require(it.kind in descriptor.kinds && it.page > 0 && it.query.length <= 4096) { "Invalid CopyManga operation." }
-        val resolved = crow.evilo.plugin.api.resolvePluginFilters(descriptor.configuration, it.filters, crow.evilo.plugin.api.PluginFilterScope.PROVIDER)
-        require(it.filters.keys.all { key -> key == "page-size" } && resolved.keys.all { key -> key == "page-size" }) { "Unsupported CopyManga query filter." }
+        val configuration = descriptor.configuration.forFilterSurface(it.filterSurface)
+        val query = it.filterOptionQuery
+        require((it.operation == PluginOperationKind.FILTER_OPTIONS) == (query != null)) { "Invalid catalog option request." }
+        val resolved = if (query != null) {
+            require(it.filterSurface == PluginFilterSurface.CATALOG && query.fieldId in catalogTagFields &&
+                it.query.isEmpty() && it.page == 1 && it.item == null && it.chapter == null) { "Invalid catalog option request." }
+            resolvePluginFilterOptionDraft(configuration, query, it.filters).also { draft ->
+                require(draft == it.filters) { "Unrelated filter option input." }
+            }
+        } else resolvePluginFilters(configuration, it.filters, PluginFilterScope.PROVIDER)
+        require(resolved.keys.all { key -> key in catalogTagFields || key in setOf("sort", "direction", "page-size") }) {
+            "Unsupported CopyManga query filter."
+        }
+        if (query == null && it.kind != MediaKind.MANGA) require(resolved["region"]?.choiceIds.isNullOrEmpty()) {
+            "Region applies to comics only."
+        }
+        if (it.operation == PluginOperationKind.SEARCH && it.query.isNotBlank()) {
+            require(catalogTagFields.none { field -> !resolved[field]?.choiceIds.isNullOrEmpty() }) {
+                "Catalog tags are unavailable in keyword search."
+            }
+        }
         resolved["page-size"]?.let { value ->
             val number = value.number
             require(number != null && number in 1.0..20.0 && number % 1.0 == 0.0) { "Invalid CopyManga page size." }
@@ -452,14 +513,22 @@ class CopyMangaPlugin(
                 require(itemId == null || itemId == chapter.itemId) { "The chapter belongs to another item." }
             }
             PluginOperationKind.SEARCH -> require(it.item == null && it.chapter == null) { "Search does not take an item or chapter." }
+            PluginOperationKind.FILTER_OPTIONS -> Unit
             else -> error("Unsupported CopyManga operation: ${it.operation}")
         }
     }
 
     private fun validateContext(operation: PluginOperation, context: CopyMangaContinuation) {
         require(context.kind == operation.kind) { "CopyManga continuation media kind changed." }
-        require(context.filters == operation.filters && (context.requestLimit == null || context.requestLimit == searchLimit(operation))) {
+        require(context.filters == operation.filters && context.filterSurface == operation.filterSurface &&
+            context.filterOptionQuery == operation.filterOptionQuery &&
+            context.requestLimit == (if (operation.operation == PluginOperationKind.SEARCH) searchLimit(operation) else null)) {
             "CopyManga continuation filter snapshot changed."
+        }
+        if (context.loadingTags) require((operation.operation == PluginOperationKind.FILTER_OPTIONS ||
+            operation.operation == PluginOperationKind.SEARCH && operation.query.isBlank()) && context.items.isEmpty() &&
+            context.novelTxtUrl == null && context.animeAuth == null && context.selections.isEmpty()) {
+            "Invalid CopyManga tag continuation."
         }
         require(
             context.operation == operation.operation && context.query == operation.query && context.page == operation.page &&
@@ -473,6 +542,10 @@ class CopyMangaPlugin(
                 context.exchanges in 1..512,
         ) { "Invalid CopyManga mirror continuation." }
         if (operation.operation == PluginOperationKind.SEARCH) {
+            val selectedFields = catalogTagFields.filterTo(mutableSetOf()) { !operation.filters[it]?.choiceIds.isNullOrEmpty() }
+            if (!context.loadingTags) require(context.selections.keys == selectedFields) {
+                "CopyManga catalog selection changed."
+            }
             require(
                 context.chapters == null && context.items.size < searchLimit(operation) &&
                     context.offset == searchOffset(operation) + context.items.size,
@@ -506,8 +579,7 @@ class CopyMangaPlugin(
     }
 
     private fun searchLimit(operation: PluginOperation): Int =
-        crow.evilo.plugin.api.resolvePluginFilters(descriptor.configuration, operation.filters, crow.evilo.plugin.api.PluginFilterScope.PROVIDER)
-            .get("page-size")?.number?.toInt() ?: if (operation.query.isBlank()) COPYMANGA_CATALOG_LIMIT else COPYMANGA_SEARCH_LIMIT
+        operation.filters["page-size"]?.number?.toInt() ?: if (operation.query.isBlank()) COPYMANGA_CATALOG_LIMIT else COPYMANGA_SEARCH_LIMIT
 
     private fun searchOffset(operation: PluginOperation): Long = (operation.page.toLong() - 1) * searchLimit(operation)
 

@@ -162,7 +162,8 @@ class CopyMangaPluginTest {
         """)
         val firstChapter = assertNotNull(first.batch).chapters.single()
         assertEquals(100.0, firstChapter.number)
-        assertEquals("Main: First", firstChapter.title)
+        assertEquals("First", firstChapter.title)
+        assertEquals(crow.evilo.model.MediaChapterGroup("default", "Main"), firstChapter.group)
         assertEquals("100.0", firstChapter.extensions["copymanga.ordered"])
         assertEquals("default", firstChapter.extensions["copymanga.group_path_word"])
         assertTrue(assertNotNull(first.request).url.contains("offset=1"))
@@ -172,7 +173,8 @@ class CopyMangaPluginTest {
         assertTrue(assertNotNull(second.request).url.contains("/group/tankobon/"))
         val volume = assertNotNull(resume(operation, second, """{"code":200,"results":{
             "offset":0,"total":1,"list":[{"uuid":"volume","index":1}]}}""").result)
-        assertEquals("Volume: volume", volume.chapters.single().title)
+        assertEquals("volume", volume.chapters.single().title)
+        assertEquals(crow.evilo.model.MediaChapterGroup("tankobon", "Volume"), volume.chapters.single().group)
     }
 
     @Test

@@ -2,15 +2,31 @@
   "descriptor": {
     "id": "crow.evilo.source.copymanga",
     "name": "CopyManga",
-    "version": "1.0.4",
-    "versionCode": 5,
-    "protocol": {"optionalCapabilities": ["configuration.filters.v1", "storage.kv.v1", "http.transport-failure.v1", "media.library.v1"]},
+    "version": "1.0.5",
+    "versionCode": 6,
+    "protocol": {"optionalCapabilities": ["configuration.filters.v1", "configuration.scoped-filters.v1", "storage.kv.v1", "http.transport-failure.v1", "media.library.v1"]},
     "configuration": {
-      "groups": [{"id": "requests", "label": {"fallback": "Provider requests"}, "fields": [
-        {"id": "page-size", "label": {"fallback": "Results per request"}, "scope": "PROVIDER", "control": "RANGE",
-         "help": {"fallback": "Unset retains 50 catalog or 30 search results. Changing this starts a new result page."},
-         "min": 1, "max": 20, "step": 1}
-      ]}]
+      "scopedGroups": [{
+        "surfaces": ["CATALOG"],
+        "group": {
+          "id": "catalog", "label": {"fallback": "Filter works", "localized": {"zh": "作品筛选"}},
+          "fields": [
+            {"id": "region", "label": {"fallback": "Region", "localized": {"zh": "地区"}}, "control": "CHOICE", "dynamicOptions": true},
+            {"id": "theme", "label": {"fallback": "Category", "localized": {"zh": "分类"}}, "control": "CHOICE", "dynamicOptions": true},
+            {"id": "status", "label": {"fallback": "Status", "localized": {"zh": "连载状态"}}, "control": "CHOICE", "dynamicOptions": true},
+            {"id": "sort", "label": {"fallback": "Sort by", "localized": {"zh": "排序方式"}}, "control": "CHOICE",
+              "defaultValue": {"choiceIds": ["updated"]}, "options": [
+                {"id": "updated", "label": {"fallback": "Update date", "localized": {"zh": "更新日期"}}},
+                {"id": "popular", "label": {"fallback": "Popularity", "localized": {"zh": "热度"}}}
+              ]},
+            {"id": "direction", "label": {"fallback": "Order", "localized": {"zh": "排序方向"}}, "control": "CHOICE",
+              "defaultValue": {"choiceIds": ["desc"]}, "options": [
+                {"id": "desc", "label": {"fallback": "Descending", "localized": {"zh": "降序"}}},
+                {"id": "asc", "label": {"fallback": "Ascending", "localized": {"zh": "升序"}}}
+              ]}
+          ]
+        }
+      }]
     },
     "kinds": [
       "manga",

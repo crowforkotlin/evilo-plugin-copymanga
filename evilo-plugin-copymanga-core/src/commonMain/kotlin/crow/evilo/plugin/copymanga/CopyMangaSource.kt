@@ -77,7 +77,7 @@ class CopyMangaSource(
         requireRequest(request.request, config.contentBaseUrl + copyMangaChaptersPath(context))
         val result = parser.chapters(MediaId(sourceId, MediaKind.MANGA, manga.id.value), context, response)
         return SourceChapterResult(
-            chapters = result.chapters.map { it.toChapter() },
+            chapters = result.chapters.map { it.toChapter(context.groups.size > 1) },
             nextRequest = result.nextContext?.let(::chapterRequest),
         )
     }
@@ -116,7 +116,11 @@ class CopyMangaSource(
     private fun Manga.toMedia() = MediaItem(MediaId(id.sourceId, MediaKind.MANGA, id.value), title, url, coverUrl, description, authors)
     private fun MediaItem.toManga() = Manga(MangaId(id.pluginId, id.value), title, url, coverUrl, description, authors)
     private fun Chapter.toMedia() = MediaChapter(MediaId(mangaId.sourceId, MediaKind.MANGA, mangaId.value), id, title, url, number)
-    private fun MediaChapter.toChapter() = Chapter(MangaId(itemId.pluginId, itemId.value), id, title, url, number)
+    // The legacy Chapter model has no group field, so keep its qualified titles.
+    private fun MediaChapter.toChapter(multipleGroups: Boolean): Chapter {
+        val label = group?.name?.takeIf { multipleGroups }?.let { "$it: $title".take(512) } ?: title
+        return Chapter(MangaId(itemId.pluginId, itemId.value), id, label, url, number)
+    }
 }
 
 internal fun copyMangaHttpFailure(status: Int, operation: String = "CopyManga"): String =
